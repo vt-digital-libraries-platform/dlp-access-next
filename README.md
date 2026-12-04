@@ -57,7 +57,7 @@ docker build -t dlp-access-next .
 docker run -p 3000:3000 --env-file .env.local dlp-access-next
 ```
 
-The image runs as the non-root `node` user and listens on `0.0.0.0:3000`. `GET /api/health` returns 200 without calling AppSync; the load balancer uses it.
+The image runs as the non-root `node` user and listens on `0.0.0.0:3000`. `GET /api/health` returns 200 without calling AppSync, for the load balancer's health check. `--env-file` supplies the Cognito settings at runtime; the `NEXT_PUBLIC_*` values are fixed when the image is built, and `.env*` files are kept out of the build, so data pages need those values passed in some other way for now.
 
 ## Deploying
 
