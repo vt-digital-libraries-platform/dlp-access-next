@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Base image is `node:24-alpine` in both stages
-- [ ] `HOSTNAME=0.0.0.0` and `PORT=3000` are set in the image
-- [ ] The container process runs as the `node` user, not root
-- [ ] `.dockerignore` excludes `infra/`, `.git`, `.env*`, `node_modules`, `.next`
-- [ ] `docker build` then `docker run -p 3000:3000` serves the home page
-- [ ] `GET /api/health` returns 200 with no AppSync settings present
-- [ ] `npm run build` and lint still pass
+- [x] Base image is `node:24-alpine` in both stages
+- [x] `HOSTNAME=0.0.0.0` and `PORT=3000` are set in the image
+- [x] The container process runs as the `node` user, not root
+- [x] `.dockerignore` excludes `infra/`, `.git`, `.env*`, `node_modules`, `.next`
+- [x] `docker build` then `docker run -p 3000:3000` serves the home page
+- [x] `GET /api/health` returns 200 with no AppSync settings present
+- [x] `npm run build` and lint still pass

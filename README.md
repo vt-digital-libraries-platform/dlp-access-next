@@ -50,6 +50,15 @@ A frontend's app client already allows `http://localhost:3000`, and `npm run fro
 
 Other checks: `npm run build`, `npm run lint`, `npx tsc --noEmit`.
 
+### In a container
+
+```bash
+docker build -t dlp-access-next .
+docker run -p 3000:3000 --env-file .env.local dlp-access-next
+```
+
+The image runs as the non-root `node` user and listens on `0.0.0.0:3000`. `GET /api/health` returns 200 without calling AppSync; the load balancer uses it.
+
 ## Deploying
 
 Run everything from `infra/`, and log in to AWS first. Backends and frontends deploy with separate commands: provisioning a new backend and a frontend for it is `npm run deploy`, then `npm run frontend:deploy`.
