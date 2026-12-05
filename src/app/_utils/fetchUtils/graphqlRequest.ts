@@ -1,9 +1,11 @@
+import { connection } from "next/server";
+
 type GraphQLResponse<T> = { data?: T; errors?: { message: string }[] };
 
 type RequestOptions = {
-  /** Another AppSync API's URL (default: NEXT_PUBLIC_AWS_APPSYNC_GRAPHQL_ENDPOINT) */
+  /** Another AppSync API's URL (default: AWS_APPSYNC_GRAPHQL_ENDPOINT) */
   endpoint?: string;
-  /** That API's key (default: NEXT_PUBLIC_AWS_APPSYNC_API_KEY) */
+  /** That API's key (default: AWS_APPSYNC_API_KEY) */
   apiKey?: string;
   /** Cache the response for this many seconds (default: not cached) */
   revalidate?: number;
@@ -12,6 +14,9 @@ type RequestOptions = {
 /**
  * Sends a GraphQL query to the DLP AppSync API using its API key.
  * Throws if the request fails or the API returns errors.
+ *
+ * The endpoint and key are read when a request arrives, not when the app is built, so a page that
+ * calls this is rendered per request and one build works against any backend.
  *
  * @param query GraphQL query text
  * @param variables Values for the query's $variables
@@ -23,8 +28,9 @@ export async function graphqlRequest<T>(
   variables: Record<string, unknown> = {},
   options: RequestOptions = {}
 ): Promise<T> {
-  const endpoint = options.endpoint ?? process.env.NEXT_PUBLIC_AWS_APPSYNC_GRAPHQL_ENDPOINT;
-  const apiKey = options.apiKey ?? process.env.NEXT_PUBLIC_AWS_APPSYNC_API_KEY;
+  await connection();
+  const endpoint = options.endpoint ?? process.env.AWS_APPSYNC_GRAPHQL_ENDPOINT;
+  const apiKey = options.apiKey ?? process.env.AWS_APPSYNC_API_KEY;
   if (!endpoint || !apiKey) {
     throw new Error("Missing AppSync endpoint or API key environment variables");
   }

@@ -32,10 +32,10 @@ const COOLDOWN_SECONDS = 30;
 // address; no site sets feedbackEmail, so the fallback is always used.
 const FEEDBACK_EMAIL = "digitallibraries@vt.edu";
 
-const FEEDBACK_API_ENDPOINT = process.env.NEXT_PUBLIC_FEEDBACK_API_ENDPOINT;
-
 interface Props {
   siteName: string
+  /** The feedback API's base URL; submissions go to `<endpoint>/submit`. Unset shows an error on submit. */
+  feedbackApiEndpoint?: string
 }
 
 /**
@@ -43,9 +43,10 @@ interface Props {
  * submitFeedback Lambda (src/app/_lambda/submitFeedback) through API Gateway.
  *
  * @param siteName The site's name, shown in the intro and sent with each submission
+ * @param feedbackApiEndpoint The feedback API's base URL, read on the server at request time
  * @returns the feedback form
  */
-export default function FeedbackForm({ siteName }: Props) {
+export default function FeedbackForm({ siteName, feedbackApiEndpoint }: Props) {
   const [feedbackType, setFeedbackType] = useState("");
   const [feedbackMessage, setFeedbackMessage] = useState("");
   const [submittedBy, setSubmittedBy] = useState("");
@@ -127,10 +128,10 @@ export default function FeedbackForm({ siteName }: Props) {
 
     try {
       // Empty message falls through to the generic error below
-      if (!FEEDBACK_API_ENDPOINT) throw new Error("");
+      if (!feedbackApiEndpoint) throw new Error("");
 
       // Call Lambda function with sanitized values
-      const res = await fetch(`${ FEEDBACK_API_ENDPOINT }/submit`, {
+      const res = await fetch(`${ feedbackApiEndpoint }/submit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

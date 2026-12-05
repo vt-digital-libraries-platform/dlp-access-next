@@ -2,7 +2,7 @@
 // Usage: npm run dev:aws   (needs the AWS CLI, logged in to the dlp account)
 import { execFileSync, spawn } from "node:child_process";
 
-const SECRET_ID = "ci/dlp-access-next/deploy-app-secrets";
+const SECRET_ID = "dlpnext/app-settings";
 
 let secrets;
 try {

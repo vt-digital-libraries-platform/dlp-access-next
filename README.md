@@ -46,6 +46,19 @@ Locally, put Cognito config in `.env.local` (git-ignored)
 | `COGNITO_IDENTITY_PROVIDER` | The identity provider on the user pool to sign in through, such as `VT-SSO-OIDC`; sign-in goes straight to it. Without it, managed login shows whatever the app client allows. |
 | `APP_BASE_URL`              | Optional. The app's public origin, when it differs from the one the server sees (behind a proxy). Defaults to the request's origin.                                            |
 
+Data pages read the legacy AppSync API and the site's settings from these variables. They're read on the server when a request arrives, never built into the app, so one build serves any backend or site:
+
+| Variable                          | Value                                                                    |
+| --------------------------------- | ------------------------------------------------------------------------ |
+| `AWS_APPSYNC_GRAPHQL_ENDPOINT`    | The legacy AppSync API's GraphQL URL                                     |
+| `AWS_APPSYNC_API_KEY`             | Its API key                                                              |
+| `RIGHTS_APPSYNC_GRAPHQL_ENDPOINT` | The rights-statements AppSync API's GraphQL URL                          |
+| `RIGHTS_APPSYNC_API_KEY`          | Its API key                                                              |
+| `FEEDBACK_API_ENDPOINT`           | The feedback API's base URL; the feedback form posts to `<url>/submit`   |
+| `REP_TYPE`                        | Optional. The site to serve, such as `iawa`. Defaults to `federated`     |
+
+`npm run dev:aws` starts `next dev` with the first five loaded from the account's `dlpnext/app-settings` secret (a JSON object with those keys, made by hand outside CDK, like the user pool). It needs the AWS CLI, logged in to the account.
+
 A frontend's app client already allows `http://localhost:3000`, and `npm run frontend:status` (in `infra/`) prints its issuer, client ID and where its secret is. Any other app client needs `<origin>/authorize` as an allowed callback URL, `<origin>/` as an allowed sign-out URL, and the `openid` and `email` scopes. Cognito only accepts `http` callback URLs for `localhost`.
 
 Other checks: `npm run build`, `npm run lint`, `npx tsc --noEmit`.
@@ -57,7 +70,7 @@ docker build -t dlp-access-next .
 docker run -p 3000:3000 --env-file .env.local dlp-access-next
 ```
 
-The image runs as the non-root `node` user and listens on `0.0.0.0:3000`. `GET /api/health` returns 200 without calling AppSync, for the load balancer's health check. `--env-file` supplies the Cognito settings at runtime; the `NEXT_PUBLIC_*` values are fixed when the image is built, and `.env*` files are kept out of the build, so data pages need those values passed in some other way for now.
+The image runs as the non-root `node` user and listens on `0.0.0.0:3000`. `GET /api/health` returns 200 without calling AppSync, for the load balancer's health check. `--env-file` supplies every setting at runtime, Cognito and data alike; `.env*` files are kept out of the build, and nothing is baked into the image.
 
 ## Deploying
 
