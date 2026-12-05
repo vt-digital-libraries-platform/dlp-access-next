@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { getSite } from "@/app/_utils/fetchUtils/getSite";
+import { getFeedbackApiEndpoint } from "@/app/_utils/fetchUtils/feedbackApiEndpoint";
 import FeedbackForm from "./FeedbackForm";
 import "./FeedbackForm.css";
 
@@ -22,7 +23,7 @@ export default async function FeedbackPage() {
   return (
     <FeedbackForm
       siteName={ site?.siteName ?? "" }
-      feedbackApiEndpoint={ process.env.FEEDBACK_API_ENDPOINT || undefined }
+      feedbackApiEndpoint={ getFeedbackApiEndpoint() }
     />
   );
 }

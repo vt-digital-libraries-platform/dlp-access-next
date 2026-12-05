@@ -34,7 +34,6 @@ const FEEDBACK_EMAIL = "digitallibraries@vt.edu";
 
 interface Props {
   siteName: string
-  /** The feedback API's base URL; submissions go to `<endpoint>/submit`. Unset shows an error on submit. */
   feedbackApiEndpoint?: string
 }
 
@@ -43,7 +42,7 @@ interface Props {
  * submitFeedback Lambda (src/app/_lambda/submitFeedback) through API Gateway.
  *
  * @param siteName The site's name, shown in the intro and sent with each submission
- * @param feedbackApiEndpoint The feedback API's base URL, read on the server at request time
+ * @param feedbackApiEndpoint The feedback API's base URL, read on the server; submitting shows an error if unset
  * @returns the feedback form
  */
 export default function FeedbackForm({ siteName, feedbackApiEndpoint }: Props) {

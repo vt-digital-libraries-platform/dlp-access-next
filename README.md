@@ -50,14 +50,14 @@ Data pages read the legacy AppSync API and the site's settings from these variab
 
 | Variable                          | Value                                                                    |
 | --------------------------------- | ------------------------------------------------------------------------ |
-| `AWS_APPSYNC_GRAPHQL_ENDPOINT`    | The legacy AppSync API's GraphQL URL                                     |
-| `AWS_APPSYNC_API_KEY`             | Its API key                                                              |
-| `RIGHTS_APPSYNC_GRAPHQL_ENDPOINT` | The rights-statements AppSync API's GraphQL URL                          |
-| `RIGHTS_APPSYNC_API_KEY`          | Its API key                                                              |
-| `FEEDBACK_API_ENDPOINT`           | The feedback API's base URL; the feedback form posts to `<url>/submit`   |
-| `REP_TYPE`                        | Optional. The site to serve, such as `iawa`. Defaults to `federated`     |
+| `AWS_APPSYNC_GRAPHQL_ENDPOINT`    | The legacy AppSync API's GraphQL URL.                                    |
+| `AWS_APPSYNC_API_KEY`             | Its API key.                                                             |
+| `RIGHTS_APPSYNC_GRAPHQL_ENDPOINT` | The rights-statements AppSync API's GraphQL URL.                         |
+| `RIGHTS_APPSYNC_API_KEY`          | Its API key.                                                             |
+| `FEEDBACK_API_ENDPOINT`           | The feedback API's base URL; the feedback form posts to `<url>/submit`.  |
+| `REP_TYPE`                        | Optional. The site to serve, such as `iawa`. Defaults to `federated`.    |
 
-`npm run dev:aws` starts `next dev` with the first five loaded from the account's `dlpnext/app-settings` secret (a JSON object with those keys, made by hand outside CDK, like the user pool). It needs the AWS CLI, logged in to the account.
+`npm run dev:aws` starts `next dev` with all but `REP_TYPE` loaded from the account's `dlpnext/app-settings` secret (a JSON object with those keys, made by hand outside CDK, like the user pool). It needs the AWS CLI, logged in to the account.
 
 A frontend's app client already allows `http://localhost:3000`, and `npm run frontend:status` (in `infra/`) prints its issuer, client ID and where its secret is. Any other app client needs `<origin>/authorize` as an allowed callback URL, `<origin>/` as an allowed sign-out URL, and the `openid` and `email` scopes. Cognito only accepts `http` callback URLs for `localhost`.
 

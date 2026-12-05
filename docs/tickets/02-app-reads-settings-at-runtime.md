@@ -6,7 +6,7 @@ Background: the AppSync API key is currently in the client bundle because it is 
 
 **Blocked by:** None (can start immediately)
 
-**Status:** in-progress (code done; `dlpnext/app-settings` still to be created in the dev account, then `npm run dev:aws` checked)
+**Status:** in-progress
 
 - [x] No `NEXT_PUBLIC_` reads remain in `src/`
 - [x] The built client bundle contains no AppSync API key or endpoint

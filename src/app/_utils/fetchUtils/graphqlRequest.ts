@@ -1,5 +1,3 @@
-import { connection } from "next/server";
-
 type GraphQLResponse<T> = { data?: T; errors?: { message: string }[] };
 
 type RequestOptions = {
@@ -15,8 +13,8 @@ type RequestOptions = {
  * Sends a GraphQL query to the DLP AppSync API using its API key.
  * Throws if the request fails or the API returns errors.
  *
- * The endpoint and key are read when a request arrives, not when the app is built, so a page that
- * calls this is rendered per request and one build works against any backend.
+ * The endpoint and key are read from the server's environment when this runs. A page that would
+ * otherwise be prerendered at build must call `connection()` first, or it keeps the build's values.
  *
  * @param query GraphQL query text
  * @param variables Values for the query's $variables
@@ -28,7 +26,6 @@ export async function graphqlRequest<T>(
   variables: Record<string, unknown> = {},
   options: RequestOptions = {}
 ): Promise<T> {
-  await connection();
   const endpoint = options.endpoint ?? process.env.AWS_APPSYNC_GRAPHQL_ENDPOINT;
   const apiKey = options.apiKey ?? process.env.AWS_APPSYNC_API_KEY;
   if (!endpoint || !apiKey) {
