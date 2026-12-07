@@ -210,10 +210,7 @@ export async function frontendStatus(
       ["State", `${status.status} (health ${status.health})`],
       ["Version", status.versionLabel ?? "none"],
       ["Image", describeImage(status.image)],
-      [
-        "Commit",
-        status.image.state === "image" ? status.image.commit : "unknown",
-      ],
+      ["Commit", describeCommit(status.image)],
       ["Platform", status.platform ?? "unknown"],
       ["Site (REP_TYPE)", describeRunningSite(status)],
       ["Backend env", status.backendEnv ?? "(no tag)"],
@@ -239,6 +236,22 @@ function describeImage(image: RunningImage): string {
       return `unknown: the application has no version ${image.versionLabel}`;
     case "not-image":
       return `none: ${image.versionLabel} is not a container image`;
+    case "unreadable":
+      return `unknown: couldn't read version ${image.versionLabel}: ${image.reason}`;
+  }
+}
+
+/** The commit whose image a frontend runs: none when it runs no image. */
+function describeCommit(image: RunningImage): string {
+  switch (image.state) {
+    case "image":
+      return image.commit;
+    case "none":
+    case "not-image":
+      return "none";
+    case "unlisted":
+    case "unreadable":
+      return "unknown";
   }
 }
 
@@ -249,11 +262,14 @@ function describeImage(image: RunningImage): string {
 function describeRunningSite(
   status: Pick<FrontendStatus, "repType" | "repTypeTag">,
 ): string {
+  // The app falls back to its default when REP_TYPE is unset or empty.
   const serving = status.repType ? status.repType.toLowerCase() : undefined;
   const site = serving ?? DEFAULT_REP_TYPE;
   const notes: string[] = [];
   if (serving === undefined) {
-    notes.push("REP_TYPE is unset, so the app uses its default");
+    notes.push(
+      `REP_TYPE is ${status.repType === undefined ? "unset" : "empty"}, so the app uses its default`,
+    );
   }
   if (status.repTypeTag !== undefined && status.repTypeTag !== site) {
     notes.push(

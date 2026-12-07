@@ -1,10 +1,9 @@
-import { awsJson, CommandRunner } from "../command-runner";
+import { awsJson, CommandError, CommandRunner } from "../command-runner";
 import {
   FRONTEND_APPLICATION,
   FRONTEND_REGION,
   FRONTEND_REPOSITORY,
 } from "../config/web";
-import { versionCommit } from "./deploy";
 import {
   BACKEND_ENV_TAG,
   BRANCH_TAG,
@@ -13,6 +12,7 @@ import {
   readTags,
   REP_TYPE_TAG,
   TERMINATED,
+  versionCommit,
 } from "./environment";
 import { FrontendNames } from "./frontend";
 
@@ -27,7 +27,13 @@ export type RunningImage =
   /** The application doesn't list the running version. */
   | { readonly state: "unlisted"; readonly versionLabel: string }
   /** The version doesn't run an image, e.g. one for the Node.js platform. */
-  | { readonly state: "not-image"; readonly versionLabel: string };
+  | { readonly state: "not-image"; readonly versionLabel: string }
+  /** Reading the version failed, e.g. without permission to describe it. */
+  | {
+      readonly state: "unreadable";
+      readonly versionLabel: string;
+      readonly reason: string;
+    };
 
 /**
  * What a developer needs to reach a frontend, or run its branch locally, and
@@ -120,14 +126,28 @@ function readRunningImage(
   if (versionLabel === undefined) {
     return { state: "none" };
   }
-  const [version] = awsJson(run, [
-    "elasticbeanstalk",
-    "describe-application-versions",
-    "--application-name",
-    FRONTEND_APPLICATION,
-    "--version-labels",
-    versionLabel,
-  ]).ApplicationVersions as { Description?: string }[];
+  let version: { Description?: string } | undefined;
+  try {
+    [version] = awsJson(run, [
+      "elasticbeanstalk",
+      "describe-application-versions",
+      "--application-name",
+      FRONTEND_APPLICATION,
+      "--version-labels",
+      versionLabel,
+    ]).ApplicationVersions;
+  } catch (error) {
+    // The rest of the status doesn't need the version, e.g. without the
+    // permission to describe it.
+    if (!(error instanceof CommandError)) {
+      throw error;
+    }
+    return {
+      state: "unreadable",
+      versionLabel,
+      reason: error.message.trim(),
+    };
+  }
   if (!version) {
     return { state: "unlisted", versionLabel };
   }

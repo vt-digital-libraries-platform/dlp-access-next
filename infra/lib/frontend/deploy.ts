@@ -24,10 +24,12 @@ import {
   describeEnvironment,
   Environment,
   eventsHint,
+  IMAGE_VERSION_PREFIX,
   LAUNCHED,
   readTags,
   REP_TYPE_TAG,
   UPDATED,
+  versionCommit,
   Waiter,
   waitForEnvironment,
 } from "./environment";
@@ -539,28 +541,6 @@ function writeSecret(
 }
 
 /**
- * How a version's description starts when its bundle runs an image. Versions
- * from before frontends ran a container have the same labels, but bundle the
- * whole source for the Node.js platform.
- */
-const IMAGE_VERSION_PREFIX = "Docker image ";
-
-/**
- * The commit whose image a version runs, from its description, or undefined
- * for a version that doesn't run one, such as a Node.js platform version.
- */
-export function versionCommit(
-  description: string | undefined,
-): string | undefined {
-  if (!description?.startsWith(IMAGE_VERSION_PREFIX)) {
-    return undefined;
-  }
-  return /^[0-9a-f]{40}\b/.exec(
-    description.slice(IMAGE_VERSION_PREFIX.length),
-  )?.[0];
-}
-
-/**
  * Makes sure the application has the commit's version, which runs its image,
  * and returns its label and whether it was already there. A version with the
  * label from before frontends ran a container is deleted and recreated:
@@ -583,7 +563,7 @@ function ensureVersion(
     "--version-labels",
     label,
   ]).ApplicationVersions as { Description?: string }[];
-  if (existing?.Description?.startsWith(IMAGE_VERSION_PREFIX)) {
+  if (versionCommit(existing?.Description) !== undefined) {
     return { label, reused: true };
   }
   if (existing) {

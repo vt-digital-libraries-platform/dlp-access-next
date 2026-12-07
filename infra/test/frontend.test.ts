@@ -3102,6 +3102,7 @@ describe("frontendStatus", () => {
     versionDescription = `Docker image ${commit} of whunter/feature` as
       string | null,
     variables = { REP_TYPE: "iawa" } as Record<string, string>,
+    versionsError = undefined as string | undefined,
   } = {}) {
     const json = (value: unknown) => JSON.stringify(value);
     const run = fakeRunner(({ executable, args }) => {
@@ -3132,6 +3133,9 @@ describe("frontendStatus", () => {
           expect(args).toEqual(
             expect.arrayContaining(["--version-labels", versionLabel]),
           );
+          if (versionsError !== undefined) {
+            throw new CommandError("aws", 254, versionsError);
+          }
           return json({
             ApplicationVersions:
               versionDescription === null
@@ -3340,7 +3344,7 @@ describe("frontendStatus", () => {
 
     expect(row(output, "Platform")).toBe(nodePlatform);
     expect(row(output, "Image")).toMatch(/not a container image/);
-    expect(row(output, "Commit")).toBe("unknown");
+    expect(row(output, "Commit")).toBe("none");
     expect(output.join("\n")).toMatch(
       new RegExp(
         [
@@ -3424,7 +3428,7 @@ describe("frontendStatus", () => {
     expect(await frontendStatus([], io)).toBe(0);
 
     expect(row(output, "Image")).toBe("none: no version is running");
-    expect(row(output, "Commit")).toBe("unknown");
+    expect(row(output, "Commit")).toBe("none");
     expect(row(output, "Platform")).toBe("unknown");
     expect(row(output, "Backend env")).toBe("(no tag)");
     expect(row(output, "Site (REP_TYPE)")).toMatch(/^federated /);
@@ -3442,5 +3446,44 @@ describe("frontendStatus", () => {
       "unknown: the application has no version whunter-feature-0123abc",
     );
     expect(row(output, "Commit")).toBe("unknown");
+  });
+
+  test("a version that can't be read leaves the image unknown, and the rest still prints", async () => {
+    const { io, output } = setup({
+      versionsError:
+        "An error occurred (AccessDenied) when calling the DescribeApplicationVersions operation: not authorized\n",
+    });
+
+    expect(await frontendStatus([], io)).toBe(0);
+
+    expect(row(output, "Image")).toBe(
+      "unknown: couldn't read version whunter-feature-0123abc: An error occurred (AccessDenied) when calling the DescribeApplicationVersions operation: not authorized",
+    );
+    expect(row(output, "Commit")).toBe("unknown");
+    expect(row(output, "Client ID")).toBe("frontendclient");
+  });
+
+  test("an image commit in SHA-256 format is shown whole", async () => {
+    const sha256 = "ab".repeat(32);
+    const { io, output } = setup({
+      versionDescription: `Docker image ${sha256} of whunter/feature`,
+    });
+
+    await frontendStatus([], io);
+
+    expect(row(output, "Commit")).toBe(sha256);
+    expect(row(output, "Image")).toBe(
+      `${awsAccountId}.dkr.ecr.us-east-1.amazonaws.com/dlpnext:${sha256}`,
+    );
+  });
+
+  test("an empty REP_TYPE serves the app's default, and says it is empty", async () => {
+    const { io, output } = setup({ variables: { REP_TYPE: "" } });
+
+    await frontendStatus([], io);
+
+    expect(row(output, "Site (REP_TYPE)")).toBe(
+      "federated (REP_TYPE is empty, so the app uses its default)",
+    );
   });
 });

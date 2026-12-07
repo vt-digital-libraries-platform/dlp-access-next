@@ -199,7 +199,7 @@ npm run frontend:status
 It only reads, and prints:
 
 - the branch, the app URL, the Beanstalk endpoint, its state and health, and the application version;
-- **the image** the version runs, `<account>.dkr.ecr.us-east-1.amazonaws.com/dlpnext:<full commit SHA>`, and **the commit**, read from the version's description. A version from the Node.js platform has no image, and one the application no longer lists shows as unknown;
+- **the image** the version runs, `<account>.dkr.ecr.us-east-1.amazonaws.com/dlpnext:<full commit SHA>`, and **the commit**, read from the version's description. A version from the Node.js platform has no image. A version the application no longer lists, or one your credentials can't describe (`elasticbeanstalk:DescribeApplicationVersions`), shows as unknown, and the rest of the status still prints;
 - **the platform**, such as `64bit Amazon Linux 2023 v4.14.5 running Docker`. A frontend still on the Node.js platform gets a warning, with the commands to [destroy and redeploy it](#a-frontend-still-on-the-nodejs-platform);
 - **the site**, the environment's `REP_TYPE` variable as the app reads it. When `REP_TYPE` is unset, as on a frontend created before `--rep-type`, it shows `federated`, the app's default; when the `dlpnext:rep-type` tag says something else, it shows that too;
 - the backend env, and what a local run needs to sign in with the frontend's Cognito client: issuer, client ID, identity provider, and the name of the secret holding the client secret (never its value).

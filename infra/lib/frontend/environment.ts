@@ -9,6 +9,29 @@ export const BACKEND_ENV_TAG = "dlpnext:backend-env";
 /** The environment tag recording the site, `REP_TYPE`, the frontend was created with. */
 export const REP_TYPE_TAG = "dlpnext:rep-type";
 
+/**
+ * How a version's description starts when its bundle runs an image. Versions
+ * from before frontends ran a container have the same labels, but bundle the
+ * whole source for the Node.js platform.
+ */
+export const IMAGE_VERSION_PREFIX = "Docker image ";
+
+/**
+ * The commit whose image a version runs, from its description, or undefined
+ * for a version that doesn't run one, such as a Node.js platform version.
+ */
+export function versionCommit(
+  description: string | undefined,
+): string | undefined {
+  if (!description?.startsWith(IMAGE_VERSION_PREFIX)) {
+    return undefined;
+  }
+  // A full SHA-1 commit ID, or SHA-256 in a repository using that format.
+  return /^(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])/.exec(
+    description.slice(IMAGE_VERSION_PREFIX.length),
+  )?.[0];
+}
+
 /** Times an `aws elasticbeanstalk wait` (about 7 minutes each) is tried. */
 const MAX_WAITS = 4;
 
