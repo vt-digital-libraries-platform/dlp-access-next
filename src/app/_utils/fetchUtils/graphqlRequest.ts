@@ -90,7 +90,16 @@ async function fetchSigned(init: RequestInit): Promise<Response> {
     region: process.env.AWS_REGION ?? "us-east-1",
     service: "appsync",
   });
-  return client.fetch(url, init);
+  // Sign, then send with fetch: AwsClient.fetch would drop Next's `next` (caching) option and
+  // retry failures up to 10 times, holding the page before its error shows.
+  const signed = await client.sign(url, init);
+  const { next } = init as RequestInit & { next?: unknown };
+  return fetch(signed.url, {
+    method: signed.method,
+    headers: signed.headers,
+    body: init.body,
+    ...(next !== undefined && { next }),
+  });
 }
 
 function fetchWithApiKey(endpoint: string, apiKey: string | undefined, init: RequestInit): Promise<Response> {

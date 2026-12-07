@@ -56,7 +56,8 @@ export type ArchivePage = {
  *
  * @param collectionId The collection's ID (matched against each item's heirarchy_path)
  * @param options Page size, sort, and the token from the previous page (null for the first page)
- * @returns The page of items, or an empty page if it can't be loaded
+ * @returns The page of items
+ * @throws If the search fails, so the page shows the error page rather than an empty collection
  */
 export async function getCollectionItems(
   collectionId: string,
@@ -75,7 +76,6 @@ export async function getCollectionItems(
     });
     return data.fulltextArchives;
   } catch (error) {
-    console.error(`Error fetching collection items for: ${collectionId}`, error);
-    return { items: [], total: 0, nextToken: null };
+    throw new Error(`Couldn't fetch the items of collection ${collectionId}`, { cause: error });
   }
 }

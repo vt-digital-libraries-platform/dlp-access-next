@@ -15,12 +15,7 @@ const COLLECTIONS_UNDER = /* GraphQL */ `
   }
 `;
 
-type TreeEntry = {
-  id: string;
-  title: string;
-  custom_key: string | null;
-  heirarchy_path: string[] | null;
-};
+type TreeEntry = Pick<CollectionDetails, "id" | "title" | "custom_key" | "heirarchy_path">;
 
 export type CollectionMapNode = {
   id: string;
@@ -73,8 +68,9 @@ export async function getCollectionMap(topLevel: CollectionDetails | null): Prom
   }
 }
 
+/** Nests each entry under the next-to-last id of its heirarchy_path, starting from the top level. */
 function buildTree(topLevel: CollectionDetails, entries: TreeEntry[]): CollectionMapNode {
-  const toNode = (c: { id: string; title: string; custom_key: string | null }): CollectionMapNode => ({
+  const toNode = (c: TreeEntry): CollectionMapNode => ({
     id: c.id,
     name: c.title,
     custom_key: c.custom_key ?? "",
@@ -82,12 +78,11 @@ function buildTree(topLevel: CollectionDetails, entries: TreeEntry[]): Collectio
   });
   const root = toNode(topLevel);
   const nodes = new Map<string, CollectionMapNode>([[root.id, root]]);
-  const below = entries.filter((entry) => entry.id !== root.id);
-  for (const entry of below) nodes.set(entry.id, toNode(entry));
-  for (const entry of below) {
+  const below = entries.filter((entry) => entry.id !== root.id).map((entry) => ({ entry, node: toNode(entry) }));
+  for (const { node } of below) nodes.set(node.id, node);
+  for (const { entry, node } of below) {
     const path = entry.heirarchy_path ?? [];
-    const parent = nodes.get(path[path.length - 2]);
-    parent?.children?.push(nodes.get(entry.id)!);
+    nodes.get(path[path.length - 2])?.children?.push(node);
   }
   return root;
 }

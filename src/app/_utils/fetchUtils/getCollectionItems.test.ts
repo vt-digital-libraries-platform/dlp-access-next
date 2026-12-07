@@ -35,10 +35,9 @@ describe("getCollectionItems", () => {
     });
   });
 
-  it("returns an empty page when the search fails", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
+  it("throws when the search fails, so the page shows an error rather than an empty collection", async () => {
     request.mockRejectedValue(new Error("AppSync request failed"));
 
-    await expect(getCollectionItems("ba09dcae")).resolves.toEqual({ items: [], total: 0, nextToken: null });
+    await expect(getCollectionItems("ba09dcae")).rejects.toThrow(/ba09dcae/);
   });
 });

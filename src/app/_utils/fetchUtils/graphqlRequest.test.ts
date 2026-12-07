@@ -51,6 +51,22 @@ describe("graphqlRequest", () => {
     expect(headers.get("x-api-key")).toBeNull();
   });
 
+  it("caches a signed response when asked", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ data: { ok: true } }));
+
+    await graphqlRequest("query { ok }", {}, { revalidate: 60 });
+
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ next: { revalidate: 60 } });
+    expect(sentRequest().headers.get("authorization")).toMatch(/^AWS4-HMAC-SHA256 /);
+  });
+
+  it("doesn't retry a failed signed request, so the error page appears without delay", async () => {
+    fetchMock.mockResolvedValue(new Response("Service Unavailable", { status: 503 }));
+
+    await expect(graphqlRequest("query { ok }")).rejects.toThrow(/HTTP 503/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("calls another API with its key, unsigned, and caches the response when asked", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ data: { ok: true } }));
 
