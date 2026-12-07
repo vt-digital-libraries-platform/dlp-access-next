@@ -104,7 +104,7 @@ export function findSecret(
 export function findAppSettings(run: CommandRunner): string {
   const create =
     `Create it by hand in this account as a JSON object with the keys ${APP_SETTINGS_KEYS.join(", ")} ` +
-    `(see "App settings" in docs/deployment.md), then deploy again.`;
+    `(see "App settings secret" in docs/deployment.md), then deploy again.`;
   let secret: { ARN: string; SecretString?: string };
   try {
     secret = awsJson(run, [
@@ -145,6 +145,17 @@ export function findAppSettings(run: CommandRunner): string {
     throw new Error(
       `The app-settings secret ${APP_SETTINGS_SECRET} has no ${missing.join(", ")} key${missing.length > 1 ? "s" : ""}. ` +
         `Add ${missing.length > 1 ? "them" : "it"} to the secret, then deploy again.`,
+    );
+  }
+  // Beanstalk would pass an empty string, or the JSON of anything else.
+  const values = settings as Record<string, unknown>;
+  const blank = APP_SETTINGS_KEYS.filter(
+    (key) => typeof values[key] !== "string" || values[key] === "",
+  );
+  if (blank.length > 0) {
+    throw new Error(
+      `The app-settings secret ${APP_SETTINGS_SECRET} has an empty or non-string value for ${blank.join(", ")}. ` +
+        `Set ${blank.length > 1 ? "each" : "it"} to the setting's text, then deploy again.`,
     );
   }
   return secret.ARN;

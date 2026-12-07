@@ -330,6 +330,7 @@ describe("frontendDeploy", () => {
     imageReadDenied = false as boolean | "after-push",
     /** The app-settings secret's string, or null when it doesn't exist. */
     appSettings = JSON.stringify(APP_SETTINGS) as string | null,
+    appSettingsDenied = false,
     tags = {
       "dlpnext:branch": "whunter/feature",
       "dlpnext:backend-env": "dev",
@@ -554,6 +555,13 @@ describe("frontendDeploy", () => {
           });
         case "secretsmanager get-secret-value":
           expect(flagValue(args, "--secret-id")).toBe("dlpnext/app-settings");
+          if (appSettingsDenied) {
+            throw new CommandError(
+              "aws",
+              254,
+              "An error occurred (AccessDeniedException) when calling the GetSecretValue operation",
+            );
+          }
           if (appSettings === null) {
             throw new CommandError(
               "aws",
@@ -1713,6 +1721,23 @@ describe("frontendDeploy", () => {
         expect(writes(run.commands)).toEqual([]);
       });
 
+      test("refuses, changing nothing, a key whose value is empty or not a string, naming the key", async () => {
+        const { run, io } = setup({
+          appSettings: JSON.stringify({
+            ...APP_SETTINGS,
+            AWS_APPSYNC_API_KEY: "",
+            FEEDBACK_API_ENDPOINT: null,
+          }),
+        });
+
+        await expect(
+          frontendDeploy(["--backend-env", "dev"], undefined, io),
+        ).rejects.toThrow(
+          "The app-settings secret dlpnext/app-settings has an empty or non-string value for AWS_APPSYNC_API_KEY, FEEDBACK_API_ENDPOINT.",
+        );
+        expect(writes(run.commands)).toEqual([]);
+      });
+
       test("refuses one that isn't a JSON object, without quoting its value", async () => {
         for (const appSettings of [
           "da2-not-json-value",
@@ -1735,21 +1760,7 @@ describe("frontendDeploy", () => {
       });
 
       test("passes failures other than a missing secret through, e.g. access denied", async () => {
-        const { io, run } = setup();
-        const denying = Object.assign(
-          (...args: Parameters<typeof run>) => {
-            if (args[1][1] === "get-secret-value") {
-              throw new CommandError(
-                "aws",
-                254,
-                "An error occurred (AccessDeniedException) when calling the GetSecretValue operation",
-              );
-            }
-            return run(...args);
-          },
-          { commands: run.commands },
-        );
-        io.runner = () => denying;
+        const { run, io } = setup({ appSettingsDenied: true });
 
         await expect(
           frontendDeploy(["--backend-env", "dev"], undefined, io),

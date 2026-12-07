@@ -100,7 +100,8 @@ rm app-settings.json
 Notes:
 
 - **A new frontend gets each key as an environment secret** (`aws:elasticbeanstalk:application:environmentsecrets`), referenced as `<secret ARN>:<key>`. The values never appear in the environment's configuration, only the reference. Beanstalk reads them with the instance role, whose grant on `dlpnext/*` already covers the secret. Extracting a JSON key needs a platform version released on or after 13 January 2026; new frontends get the newest.
-- **`frontend:deploy` refuses to create a frontend**, before changing anything, if the secret doesn't exist, isn't a JSON object, or lacks any of the five keys. The error names the secret or the missing keys, never a value.
+- **`frontend:deploy` refuses to create a frontend**, before changing anything, if the secret doesn't exist, isn't a JSON object, lacks any of the five keys, or has an empty or non-string value for one. The error names the secret or the missing keys, never a value.
+- **Not yet confirmed on a real instance: that the Docker platform passes environment secrets into the app's container.** The AWS docs don't say. A frontend whose item and collection pages show data has them, since the app reads these only from its environment. To check directly on the instance: `sudo docker exec $(sudo docker ps -q) printenv | cut -d= -f1` lists the variable names, without their values.
 - **The references are set only when a frontend is created.** A redeploy doesn't read the secret or change them, like the other creation-time settings. Adding a key the app needs later means adding it to every existing frontend with `update-environment --option-settings` (below), or recreating them.
 - **Beanstalk reads the values only when an instance starts.** After changing a value in the secret, refresh each frontend that should see it. Restarting the app server is enough and doesn't replace instances:
 
