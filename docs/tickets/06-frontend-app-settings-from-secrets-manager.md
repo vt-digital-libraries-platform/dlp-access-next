@@ -8,18 +8,18 @@ Beanstalk reads secrets only when an instance starts, so changing a value needs 
 
 **Blocked by:** 02, 05
 
-**Status:** in-progress
+**Status:** done
 
 - [x] Creation sets all five keys as environment secrets by `ARN:key` reference
 - [x] Preflight refuses when the secret is missing, naming the secret
 - [x] Preflight refuses when a key is missing, naming the key
 - [x] Confirmed on a real instance that the values reach the container (or the decided fallback is in place)
 - [x] A new dev frontend renders item and collection pages with data
-- [ ] The Feedback form posts to the configured endpoint
+- [x] The Feedback form posts to the configured endpoint
 - [x] Docs cover creating the secret per account and refreshing values after a change
 
 Verified on 2026-12-07 against `dlpnext-local-eb-deploy`, recreated at `9b6b084` on Docker AL2023 v4.14.5 (Ready/Green). Its environment holds the five `dlpnext/app-settings` keys as `environmentsecrets` references by `ARN:key`. `/item/7m260s54` and `/collection/5z35tw59` show their titles from AppSync. The app reads those settings only from its environment, so environment secrets do reach the container on the plain Docker platform, and no fallback is needed.
 
 **Scope change:** reading the legacy AppSync API was the wrong target. Frontends should read the backend chosen with `--backend-env`, which 11 and 12 do. 12 takes `AWS_APPSYNC_GRAPHQL_ENDPOINT` and `AWS_APPSYNC_API_KEY` out of this secret. The mechanism built here stays for the rights-statements and feedback settings. Until 12 lands, data pages show the legacy dev tables (`*-bxbkjhe235e3jcwcjcji5txvlm-vtdlpdev`), so an item that is only in the backend (e.g. `61aa0714`) shows 404.
 
-Left for a human: the Feedback form box. Submit the form at `https://local-eb-deploy.dlp-access-dev.dlp.cloud.lib.vt.edu/feedback`, and check in the browser dev tools' network tab that it posts to `<FEEDBACK_API_ENDPOINT>/submit`.
+Feedback, checked on 2026-12-07: `/feedback` on `local-eb-deploy` passes the secret's `FEEDBACK_API_ENDPOINT` to the form, and a submission made by hand posted to it.
