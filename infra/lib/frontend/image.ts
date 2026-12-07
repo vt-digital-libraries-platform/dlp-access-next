@@ -133,9 +133,22 @@ export function ensureImage(
   withWorkDir((workDir) => {
     const context = path.join(workDir, "source");
     extractCommit(image.commit, context, workDir, run);
+    // No attestations: with them, buildx makes an index of the image and an
+    // attestation manifest, and docker push puts each under the tag. The tag
+    // is immutable, so the attestation took it and the app's manifest was
+    // refused, leaving a tag Beanstalk can't pull.
     run(
       "docker",
-      ["build", "--platform", IMAGE_PLATFORM, "--tag", image.uri, context],
+      [
+        "build",
+        "--platform",
+        IMAGE_PLATFORM,
+        "--provenance=false",
+        "--sbom=false",
+        "--tag",
+        image.uri,
+        context,
+      ],
       { stream: true },
     );
   });

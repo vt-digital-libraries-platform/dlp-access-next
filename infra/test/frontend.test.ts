@@ -874,6 +874,11 @@ describe("frontendDeploy", () => {
           "build",
           "--platform",
           "linux/amd64",
+          // Without attestations the image is one manifest, not an index
+          // whose manifests are each pushed under the immutable tag: the
+          // first wins, and the app's own manifest is refused.
+          "--provenance=false",
+          "--sbom=false",
           "--tag",
           imageUri,
           path.join(workDir, "source"),
