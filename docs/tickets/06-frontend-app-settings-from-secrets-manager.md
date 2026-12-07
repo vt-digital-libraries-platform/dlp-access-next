@@ -8,12 +8,14 @@ Beanstalk reads secrets only when an instance starts, so changing a value needs 
 
 **Blocked by:** 02, 05
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
-- [ ] Creation sets all five keys as environment secrets by `ARN:key` reference
-- [ ] Preflight refuses when the secret is missing, naming the secret
-- [ ] Preflight refuses when a key is missing, naming the key
+- [x] Creation sets all five keys as environment secrets by `ARN:key` reference
+- [x] Preflight refuses when the secret is missing, naming the secret
+- [x] Preflight refuses when a key is missing, naming the key
 - [ ] Confirmed on a real instance that the values reach the container (or the decided fallback is in place)
 - [ ] A new dev frontend renders item and collection pages with data
 - [ ] The Feedback form posts to the configured endpoint
-- [ ] Docs cover creating the secret per account and refreshing values after a change
+- [x] Docs cover creating the secret per account and refreshing values after a change
+
+Left for a human: the three unticked boxes need a frontend created by this tooling, which the agent couldn't create. The preflight passes against the dev account's `dlpnext/app-settings` (five non-empty string keys; default KMS key), the instance role's `dlpnext/*` grant covers it (`cdk diff` of `DlpAccessNext-dev-Api`: no differences), and the newest Docker AL2023 platform (v4.14.5, Dec 2026) supports JSON-key extraction. The deploying credentials need `secretsmanager:GetSecretValue` on `dlpnext/app-settings`, which `vtdlp-whunter-workload` already has. To finish: on `local/eb-deploy`, from `infra/`, `npm run frontend:destroy -- --backend-env dev --branch local/eb-deploy`, then `npm run frontend:deploy -- --backend-env dev`. Check that its environment has the five `environmentsecrets` references (`aws elasticbeanstalk describe-configuration-settings --application-name dlpnext --environment-name dlpnext-local-eb-deploy --query "ConfigurationSettings[0].OptionSettings[?Namespace=='aws:elasticbeanstalk:application:environmentsecrets']"`), that an item page and a collection page at `https://local-eb-deploy.dlp-access-dev.dlp.cloud.lib.vt.edu` show data (which shows the values reached the container, as the app reads them only from its environment), and that submitting the Feedback form posts to `<FEEDBACK_API_ENDPOINT>/submit` (browser dev tools' network tab). If data pages are empty, the Docker platform isn't passing environment secrets to the container: check with `sudo docker exec $(sudo docker ps -q) printenv | cut -d= -f1` on the instance, and fall back to the deploy reading the endpoints into plain env vars and deciding how the API keys get in.
