@@ -195,6 +195,7 @@ describe("frontendDeploy", () => {
   const userPoolId = "us-east-1_AbCdEfGhI";
   const secretArn = `arn:aws:secretsmanager:us-east-1:${awsAccountId}:secret:dlpnext/whunter-feature/cognito-client-secret-AbCdEf`;
   const bucket = `elasticbeanstalk-us-east-1-${awsAccountId}`;
+  const updatedAt = "2026-12-07T12:00:00.000Z";
   const environmentArn = `arn:aws:elasticbeanstalk:us-east-1:${awsAccountId}:environment/dlpnext/dlpnext-whunter-feature`;
 
   /** The value after `flag` in `args`. */
@@ -225,6 +226,7 @@ describe("frontendDeploy", () => {
     health = "Green",
     previouslyTerminated = false,
     updateFails = false,
+    updateErrors = [] as string[],
     tags = {
       "dlpnext:branch": "whunter/feature",
       "dlpnext:backend-env": "dev",
@@ -405,7 +407,16 @@ describe("frontendDeploy", () => {
               ? {}
               : { VersionLabel: flagValue(args, "--version-label") }),
           };
-          return "{}";
+          return json({ Status: "Updating", DateUpdated: updatedAt });
+        case "elasticbeanstalk describe-events":
+          expect(flagValue(args, "--start-time")).toBe(updatedAt);
+          expect(flagValue(args, "--severity")).toBe("ERROR");
+          return json({
+            Events: updateErrors.map((Message) => ({
+              Severity: "ERROR",
+              Message,
+            })),
+          });
         case "elasticbeanstalk wait":
           // A terminated namesake isn't Ready, so the waiter can't succeed
           // unless it leaves deleted environments out.
@@ -1256,16 +1267,31 @@ describe("frontendDeploy", () => {
       );
     });
 
-    test("changes no option setting: the update only names the version", async () => {
-      const { run, io } = setup({ appExists: true, environmentExists: true });
+    test("fails when the update logs errors, even if the environment shows the new version", async () => {
+      const { run, io } = setup({
+        appExists: true,
+        environmentExists: true,
+        health: "Red",
+        updateErrors: ["Incorrect application version found on all instances."],
+      });
 
-      await frontendDeploy(["--backend-env", "dev"], undefined, io);
-
-      const updates = run.commands.filter(
-        ({ args }) => args[1] === "update-environment",
+      await expect(
+        frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).rejects.toThrow(
+        /dlpnext-whunter-feature failed to deploy whunter-feature-0123456:\n {2}Incorrect application version found on all instances\.\n.*describe-events --environment-name dlpnext-whunter-feature/s,
       );
-      expect(updates).toHaveLength(1);
-      expect(updates[0].args).not.toContain("--option-settings");
+      expect(run.commands.at(-1)!.args).toEqual([
+        "elasticbeanstalk",
+        "describe-events",
+        "--application-name",
+        "dlpnext",
+        "--environment-name",
+        "dlpnext-whunter-feature",
+        "--start-time",
+        updatedAt,
+        "--severity",
+        "ERROR",
+      ]);
     });
 
     test.each(["Launching", "Updating"])(

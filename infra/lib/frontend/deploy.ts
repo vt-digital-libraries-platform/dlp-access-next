@@ -81,8 +81,7 @@ export function deployFrontend(
     log(`Reusing Cognito client ${client.clientId}.`);
   }
 
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "dlpnext-deploy-"));
-  try {
+  withWorkDir((workDir) => {
     const secretArn = writeSecret(plan, client, secretExists, workDir, run);
     const label = ensureVersion(plan, commit, workDir, run);
     log(`Creating ${plan.environmentName} from ${label}...`);
@@ -95,9 +94,7 @@ export function deployFrontend(
       solutionStack,
       run,
     );
-  } finally {
-    fs.rmSync(workDir, { recursive: true, force: true });
-  }
+  });
   waitForEnvironment(plan, LAUNCHED, run);
   const environment = describeEnvironment(plan, run);
   if (!environment) {
@@ -139,16 +136,11 @@ function redeploy(
     `Deploying ${reuseVersion ? "the existing version " : ""}${label} to ${plan.environmentName}...`,
   );
   if (!reuseVersion) {
-    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "dlpnext-deploy-"));
-    try {
-      createVersion(plan, commit, label, workDir, run);
-    } finally {
-      fs.rmSync(workDir, { recursive: true, force: true });
-    }
+    withWorkDir((workDir) => createVersion(plan, commit, label, workDir, run));
   }
   // Only the version changes: an option setting passed here would take
   // precedence over .ebextensions and freeze that option.
-  run("aws", [
+  const { DateUpdated } = awsJson(run, [
     "elasticbeanstalk",
     "update-environment",
     "--application-name",
@@ -163,17 +155,60 @@ function redeploy(
   if (!deployed) {
     throw new Error(`${plan.environmentName} disappeared while deploying`);
   }
-  // A failed deployment rolls back and leaves the environment Ready on its
-  // previous version.
+  // The waiter only waits for Ready, which a failed deployment also ends in.
+  const errors = updateErrors(plan, DateUpdated, run);
+  if (errors.length > 0) {
+    throw new Error(
+      `${plan.environmentName} failed to deploy ${label}:\n` +
+        errors.map((message) => `  ${message}\n`).join("") +
+        eventsHint(plan),
+    );
+  }
   if (deployed.VersionLabel !== label) {
     throw new Error(
-      `${plan.environmentName} is running ${deployed.VersionLabel ?? "no version"}, not ${label}: the update failed. ` +
+      `${plan.environmentName} is running ${deployed.VersionLabel ?? "no version"}, not ${label}: the update failed.\n` +
         eventsHint(plan),
     );
   }
   log(
     `${plan.environmentName} is running ${deployed.VersionLabel} (${deployed.Status}, health ${deployed.Health}) at ${plan.appUrl}.`,
   );
+}
+
+/**
+ * The messages of the ERROR events the environment logged since `since`, when
+ * its update started. Any of them means the deployment failed, as `eb deploy`
+ * treated them.
+ */
+function updateErrors(
+  plan: FrontendPlan,
+  since: string,
+  run: CommandRunner,
+): string[] {
+  return (
+    awsJson(run, [
+      "elasticbeanstalk",
+      "describe-events",
+      "--application-name",
+      FRONTEND_APPLICATION,
+      "--environment-name",
+      plan.environmentName,
+      "--start-time",
+      since,
+      "--severity",
+      "ERROR",
+    ]).Events as { Message: string }[]
+  ).map(({ Message }) => Message);
+}
+
+/** Runs `fn` with a new temporary directory, deleted afterwards. */
+function withWorkDir<T>(fn: (workDir: string) => T): T {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "dlpnext-deploy-"));
+  try {
+    return fn(workDir);
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
 }
 
 /** What a redeploy waits through before the environment can take a deploy. */
@@ -208,7 +243,7 @@ function waitUntilReady(
   if (current.Status !== "Ready") {
     throw new Error(
       `${plan.environmentName} is ${current.Status}, so it can't take a deploy. ` +
-        `Wait for it to settle and deploy again. ${eventsHint(plan)}`,
+        `Wait for it to settle and deploy again.\n${eventsHint(plan)}`,
     );
   }
   return current;
