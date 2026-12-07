@@ -6,13 +6,13 @@ Background: the AppSync API key is currently in the client bundle because it is 
 
 **Blocked by:** None (can start immediately)
 
-**Status:** in-progress
+**Status:** done
 
 - [x] No `NEXT_PUBLIC_` reads remain in `src/`
 - [x] The built client bundle contains no AppSync API key or endpoint
 - [x] The Feedback form submits to the endpoint passed from its server page
 - [x] `REP_TYPE` still defaults to `federated` when unset or empty
-- [ ] `dlpnext/app-settings` exists in the dev account with the five keys
-- [ ] `npm run dev:aws` reads `dlpnext/app-settings` and the app loads data
+- [x] `dlpnext/app-settings` exists in the dev account with the five keys
+- [x] `npm run dev:aws` reads `dlpnext/app-settings` and the app loads data
 - [x] One `next build`, started twice with different env values, uses each run's values
 - [x] README/docs mention the new variable names and secret
