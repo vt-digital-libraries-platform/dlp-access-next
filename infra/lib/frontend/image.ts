@@ -2,7 +2,11 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { awsJson, CommandError, CommandRunner } from "../command-runner";
-import { FRONTEND_REPOSITORY, IMAGE_PLATFORM } from "../config/web";
+import {
+  FRONTEND_REGION,
+  FRONTEND_REPOSITORY,
+  IMAGE_PLATFORM,
+} from "../config/web";
 
 /** The commit's container image in the account's repository. */
 export interface FrontendImage {
@@ -10,7 +14,10 @@ export interface FrontendImage {
   readonly commit: string;
   /** `<registry>/<repository>:<commit>`. */
   readonly uri: string;
-  /** Whether the repository already has the tag, so the build is skipped. */
+  /**
+   * Whether the repository already has the tag, holding the app's image, so
+   * the build is skipped.
+   */
   readonly exists: boolean;
 }
 
@@ -21,17 +28,15 @@ const SHARED_STACK_HINT =
 /**
  * Checks, changing nothing, that the commit's image can be deployed: Docker
  * is installed and its daemon is running, and the account's repository
- * exists. Returns the image, and whether the repository already has it.
+ * exists. Returns the image, and whether the repository already has it;
+ * refuses a tag that holds something other than the app's image.
  */
 export function planImage(commit: string, run: CommandRunner): FrontendImage {
   checkGit(run);
   checkDocker(run);
   const repositoryUri = findRepository(run);
-  return {
-    commit,
-    uri: `${repositoryUri}:${commit}`,
-    exists: tagExists(commit, run),
-  };
+  const uri = `${repositoryUri}:${commit}`;
+  return { commit, uri, exists: checkTag(uri, commit, run) };
 }
 
 /** The oldest git whose `git archive` has `--add-file`, used for the bundle. */
@@ -94,26 +99,89 @@ function findRepository(run: CommandRunner): string {
   }
 }
 
-function tagExists(tag: string, run: CommandRunner): boolean {
-  try {
-    awsJson(run, [
-      "ecr",
-      "describe-images",
-      "--repository-name",
-      FRONTEND_REPOSITORY,
-      "--image-ids",
-      `imageTag=${tag}`,
-    ]);
-    return true;
-  } catch (error) {
-    if (
-      error instanceof CommandError &&
-      error.message.includes("ImageNotFoundException")
-    ) {
-      return false;
-    }
-    throw error;
+/**
+ * Whether the repository has the tag, refusing one that doesn't hold an
+ * image Beanstalk can pull: the tag is immutable, so it can't be replaced.
+ */
+function checkTag(uri: string, tag: string, run: CommandRunner): boolean {
+  const manifest = findManifest(tag, run);
+  if (manifest === undefined) return false;
+  const problem = manifestProblem(manifest);
+  if (problem) {
+    throw new Error(
+      `The repository's tag for this commit, ${uri}, isn't an image Beanstalk can pull: ${problem}. ` +
+        "Its tags are immutable, so delete the tag and deploy again to build and push the image:\n" +
+        `  aws ecr batch-delete-image --region ${FRONTEND_REGION} --repository-name ${FRONTEND_REPOSITORY} --image-ids imageTag=${tag}`,
+    );
   }
+  return true;
+}
+
+/** The media types of the manifests a tag can hold, all asked for so ECR returns the manifest as stored. */
+const MANIFEST_TYPES = [
+  "application/vnd.docker.distribution.manifest.v2+json",
+  "application/vnd.oci.image.manifest.v1+json",
+  "application/vnd.docker.distribution.manifest.list.v2+json",
+  "application/vnd.oci.image.index.v1+json",
+];
+
+/** The tag's manifest, as stored, or undefined if the repository has no such tag. */
+function findManifest(
+  tag: string,
+  run: CommandRunner,
+): Record<string, unknown> | undefined {
+  const { images, failures } = awsJson(run, [
+    "ecr",
+    "batch-get-image",
+    "--repository-name",
+    FRONTEND_REPOSITORY,
+    "--image-ids",
+    `imageTag=${tag}`,
+    "--accepted-media-types",
+    ...MANIFEST_TYPES,
+  ]);
+  if (images.length > 0) return JSON.parse(images[0].imageManifest);
+  const failure = failures[0];
+  if (failure?.failureCode === "ImageNotFound") return undefined;
+  throw new Error(
+    `Couldn't read the image tagged ${tag} in ${FRONTEND_REPOSITORY}: ${failure?.failureCode}: ${failure?.failureReason}`,
+  );
+}
+
+/** The image configs a container runtime can run. */
+const CONFIG_TYPES = [
+  "application/vnd.docker.container.image.v1+json",
+  "application/vnd.oci.image.config.v1+json",
+];
+
+/** The filesystem layers of an image, as opposed to e.g. an attestation's in-toto statement. */
+const LAYER_TYPE =
+  /^application\/vnd\.(docker\.image\.rootfs\.diff|oci\.image\.layer\.v1)\.tar/;
+
+/**
+ * Why the manifest isn't the app's image, or undefined if it is: a single
+ * image manifest, as the build pushes, whose config is a container image's
+ * and whose layers are filesystem layers. An index is refused rather than
+ * searched for a linux/amd64 image, since the build never pushes one.
+ */
+function manifestProblem(
+  manifest: Record<string, unknown>,
+): string | undefined {
+  const mediaType = manifest.mediaType as string | undefined;
+  const config = manifest.config as { mediaType?: string } | undefined;
+  const layers = (manifest.layers ?? []) as { mediaType?: string }[];
+  if (!config) {
+    return `it is a ${mediaType ?? "manifest without a media type"}, not a single image's manifest, which the deploy pushes`;
+  }
+  if (!CONFIG_TYPES.includes(config.mediaType ?? "")) {
+    return `its config is ${config.mediaType}, not a container image's`;
+  }
+  const other = layers.find((layer) => !LAYER_TYPE.test(layer.mediaType ?? ""));
+  if (other) {
+    return `it holds a ${other.mediaType} layer, not the app's filesystem: likely a build attestation`;
+  }
+  if (layers.length === 0) return "it has no layers";
+  return undefined;
 }
 
 /**
@@ -162,7 +230,10 @@ export function ensureImage(
   } catch (error) {
     // Another deploy of the same commit may have pushed the tag since it
     // was checked, and the tag is immutable: its image is the same build.
-    if (error instanceof CommandError && tagExists(image.commit, run)) {
+    if (
+      error instanceof CommandError &&
+      checkTag(image.uri, image.commit, run)
+    ) {
       log(`${image.uri} was pushed meanwhile by another deploy; using it.`);
       return;
     }

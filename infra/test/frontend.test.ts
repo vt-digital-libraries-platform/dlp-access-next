@@ -31,6 +31,62 @@ const awsAccountId = "123456789012";
 const SOLUTION_STACK = "64bit Amazon Linux 2023 v4.12.3 running Docker";
 
 /** What the fake's list-available-solution-stacks returns. */
+/** The image manifest `docker build --provenance=false --sbom=false` pushes. */
+const APP_MANIFEST = {
+  schemaVersion: 2,
+  mediaType: "application/vnd.docker.distribution.manifest.v2+json",
+  config: {
+    mediaType: "application/vnd.docker.container.image.v1+json",
+    digest: "sha256:e881",
+    size: 8480,
+  },
+  layers: [
+    {
+      mediaType: "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      digest: "sha256:916b",
+      size: 3870084,
+    },
+  ],
+};
+
+/**
+ * The attestation manifest buildx pushes beside the app's when provenance
+ * is on: it can take the tag, and Beanstalk can't pull it.
+ */
+const ATTESTATION_MANIFEST = {
+  schemaVersion: 2,
+  mediaType: "application/vnd.oci.image.manifest.v1+json",
+  config: {
+    mediaType: "application/vnd.oci.image.config.v1+json",
+    digest: "sha256:5f1c",
+    size: 167,
+  },
+  layers: [
+    {
+      mediaType: "application/vnd.in-toto+json",
+      digest: "sha256:a8f3",
+      size: 1360,
+      annotations: {
+        "in-toto.io/predicate-type": "https://slsa.dev/provenance/v0.2",
+      },
+    },
+  ],
+};
+
+/** An index, as buildx pushes with attestations on, rather than one image. */
+const IMAGE_INDEX = {
+  schemaVersion: 2,
+  mediaType: "application/vnd.oci.image.index.v1+json",
+  manifests: [
+    {
+      mediaType: "application/vnd.oci.image.manifest.v1+json",
+      digest: "sha256:b2dd",
+      size: 1234,
+      platform: { architecture: "amd64", os: "linux" },
+    },
+  ],
+};
+
 const AVAILABLE_STACKS = [
   "64bit Amazon Linux 2023 v4.9.10 running Docker",
   SOLUTION_STACK,
@@ -238,6 +294,8 @@ describe("frontendDeploy", () => {
     platform = SOLUTION_STACK,
     gitVersion = "git version 2.54.0 (Apple Git-157)",
     pushedMeanwhile = false,
+    pushFails = false,
+    manifest = APP_MANIFEST as object,
     tags = {
       "dlpnext:branch": "whunter/feature",
       "dlpnext:backend-env": "dev",
@@ -298,6 +356,9 @@ describe("frontendDeploy", () => {
             loginInputs.push(input);
             return "Login Succeeded\n";
           case "push":
+            if (pushFails) {
+              throw new CommandError("docker", 1, "denied: not authorized");
+            }
             imageExists = true;
             if (pushedMeanwhile) {
               throw new CommandError("docker", 1, "");
@@ -329,17 +390,32 @@ describe("frontendDeploy", () => {
               },
             ],
           });
-        case "ecr describe-images":
+        case "ecr batch-get-image":
           expect(flagValue(args, "--repository-name")).toBe("dlpnext");
           expect(flagValue(args, "--image-ids")).toBe(`imageTag=${commit}`);
           if (!imageExists) {
-            throw new CommandError(
-              "aws",
-              254,
-              "An error occurred (ImageNotFoundException) when calling the DescribeImages operation",
-            );
+            return json({
+              images: [],
+              failures: [
+                {
+                  imageId: { imageTag: commit },
+                  failureCode: "ImageNotFound",
+                  failureReason: "Requested image not found",
+                },
+              ],
+            });
           }
-          return json({ imageDetails: [{ imageTags: [commit] }] });
+          return json({
+            images: [
+              {
+                imageId: { imageDigest: "sha256:b2dd", imageTag: commit },
+                imageManifest: JSON.stringify(manifest, null, 2),
+                imageManifestMediaType: (manifest as { mediaType: string })
+                  .mediaType,
+              },
+            ],
+            failures: [],
+          });
         case "ecr get-login-password":
           return loginPassword;
         case "ssm get-parameter":
@@ -922,6 +998,74 @@ describe("frontendDeploy", () => {
       }
     });
 
+    /** The refusal of an existing tag that isn't the app's image. */
+    const unusableTag = (why: RegExp) =>
+      new RegExp(
+        [
+          `The repository's tag for this commit, ${imageUri}, isn't an image Beanstalk can pull`,
+          why.source,
+          `tags are immutable.*aws ecr batch-delete-image --region us-east-1 --repository-name dlpnext --image-ids imageTag=${commit}`,
+        ].join(".*"),
+        "s",
+      );
+
+    test("refuses before the prompt, changing nothing, to reuse a tag that holds an attestation, not the app's image", async () => {
+      const { run, io, questions } = setup({
+        imageExists: true,
+        manifest: ATTESTATION_MANIFEST,
+      });
+
+      await expect(
+        frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).rejects.toThrow(unusableTag(/application\/vnd\.in-toto\+json/));
+      expect(questions).toEqual([]);
+      expect(writes(run.commands)).toEqual([]);
+      expect(imageCommands(run.commands)).toEqual([]);
+    });
+
+    test("refuses before the prompt an index rather than one image's manifest", async () => {
+      const { run, io, questions } = setup({
+        imageExists: true,
+        manifest: IMAGE_INDEX,
+      });
+
+      await expect(
+        frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).rejects.toThrow(
+        unusableTag(/application\/vnd\.oci\.image\.index\.v1\+json/),
+      );
+      expect(questions).toEqual([]);
+      expect(writes(run.commands)).toEqual([]);
+    });
+
+    test("reuses an OCI image manifest as well as a Docker one", async () => {
+      const { run, io, output } = setup({
+        imageExists: true,
+        manifest: {
+          schemaVersion: 2,
+          mediaType: "application/vnd.oci.image.manifest.v1+json",
+          config: {
+            mediaType: "application/vnd.oci.image.config.v1+json",
+            digest: "sha256:e881",
+            size: 8480,
+          },
+          layers: [
+            {
+              mediaType: "application/vnd.oci.image.layer.v1.tar+gzip",
+              digest: "sha256:916b",
+              size: 3870084,
+            },
+          ],
+        },
+      });
+
+      expect(
+        await frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).toBe(0);
+      expect(imageCommands(run.commands)).toEqual([]);
+      expect(output.join("\n")).toContain(`Reusing the image ${imageUri}.`);
+    });
+
     test("refuses before the prompt, changing nothing, a git too old to bundle the app", async () => {
       const { run, io, questions } = setup({
         gitVersion: "git version 2.34.1",
@@ -946,6 +1090,30 @@ describe("frontendDeploy", () => {
       expect(output.join("\n")).toContain(
         `${imageUri} was pushed meanwhile by another deploy; using it.`,
       );
+    });
+
+    test("fails with the push's error when the push fails and the repository has no tag", async () => {
+      const { io, output } = setup({ pushFails: true });
+
+      await expect(
+        frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).rejects.toThrow("denied: not authorized");
+      expect(output.join("\n")).not.toContain("pushed meanwhile");
+    });
+
+    test("refuses a refused push's tag that holds an attestation, not the app's image, rather than deploy it", async () => {
+      const { run, io, output } = setup({
+        pushedMeanwhile: true,
+        manifest: ATTESTATION_MANIFEST,
+      });
+
+      await expect(
+        frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).rejects.toThrow(unusableTag(/application\/vnd\.in-toto\+json/));
+      expect(output.join("\n")).not.toContain("pushed meanwhile");
+      expect(
+        writes(run.commands).filter(({ executable }) => executable === "aws"),
+      ).toEqual([]);
     });
 
     test.each([
