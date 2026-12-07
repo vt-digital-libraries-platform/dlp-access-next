@@ -12,7 +12,7 @@ How to create, update and destroy backends (the CDK app in `infra/`) and fronten
 
 ## Before you start
 
-Run every command from `infra/` with credentials for the target account. `production` lives in a separate account from the others. The commands need `node`, `git` (2.35 or later) and the AWS CLI; the EB CLI isn't used. `frontend:deploy` also needs Docker, installed and running, to build the app's image, and the account's [shared stack](#shared-stack-once-per-account) for the repository the image is pushed to. Its credentials need, besides the Beanstalk, Cognito, Secrets Manager, SSM, Route 53 and S3 permissions, `ecr:GetAuthorizationToken` and, on the `dlpnext` repository, `ecr:DescribeRepositories`, `ecr:BatchGetImage` (to check an existing tag) and the push actions (`ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage`).
+Run every command from `infra/` with credentials for the target account. `production` lives in a separate account from the others. The commands need `node`, `git` (2.35 or later) and the AWS CLI; the EB CLI isn't used. `frontend:deploy` also needs Docker, installed and running, to build the app's image, and the account's [shared stack](#shared-stack-once-per-account) for the repository the image is pushed to. Creating a frontend also needs the account's [app-settings secret](#app-settings-secret-once-per-account). Its credentials need, besides the Beanstalk, Cognito, Secrets Manager (including `secretsmanager:GetSecretValue` on `dlpnext/app-settings`, to check its keys), SSM, Route 53 and S3 permissions, `ecr:GetAuthorizationToken` and, on the `dlpnext` repository, `ecr:DescribeRepositories`, `ecr:BatchGetImage` (to check an existing tag) and the push actions (`ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage`).
 
 Placeholders used below:
 
@@ -74,6 +74,53 @@ Notes:
   aws cloudformation delete-stack --region us-east-1 --stack-name DlpAccessNext-Shared
   ```
 
+## App settings secret (once per account)
+
+Every frontend reads the legacy AppSync API, the rights-statements API and the feedback API with settings from one JSON secret per account, `dlpnext/app-settings`, in `us-east-1`. It is made by hand, outside CDK, like the user pool. `npm run dev:aws` reads the same secret. It holds five keys, each the name of the environment variable the app reads (see the README):
+
+```json
+{
+  "AWS_APPSYNC_GRAPHQL_ENDPOINT": "https://….appsync-api.us-east-1.amazonaws.com/graphql",
+  "AWS_APPSYNC_API_KEY": "…",
+  "RIGHTS_APPSYNC_GRAPHQL_ENDPOINT": "https://….appsync-api.us-east-1.amazonaws.com/graphql",
+  "RIGHTS_APPSYNC_API_KEY": "…",
+  "FEEDBACK_API_ENDPOINT": "https://…"
+}
+```
+
+Create it in a new account from a file holding that JSON, so the API keys stay off the command line and out of your shell history:
+
+```bash
+aws secretsmanager create-secret --region us-east-1 --name dlpnext/app-settings \
+  --description "App settings for every dlpnext frontend" \
+  --secret-string file://app-settings.json
+rm app-settings.json
+```
+
+Notes:
+
+- **A new frontend gets each key as an environment secret** (`aws:elasticbeanstalk:application:environmentsecrets`), referenced as `<secret ARN>:<key>`. The values never appear in the environment's configuration, only the reference. Beanstalk reads them with the instance role, whose grant on `dlpnext/*` already covers the secret. Extracting a JSON key needs a platform version released on or after 13 January 2026; new frontends get the newest.
+- **`frontend:deploy` refuses to create a frontend**, before changing anything, if the secret doesn't exist, isn't a JSON object, or lacks any of the five keys. The error names the secret or the missing keys, never a value.
+- **The references are set only when a frontend is created.** A redeploy doesn't read the secret or change them, like the other creation-time settings. Adding a key the app needs later means adding it to every existing frontend with `update-environment --option-settings` (below), or recreating them.
+- **Beanstalk reads the values only when an instance starts.** After changing a value in the secret, refresh each frontend that should see it. Restarting the app server is enough and doesn't replace instances:
+
+  ```bash
+  aws secretsmanager put-secret-value --region us-east-1 --secret-id dlpnext/app-settings \
+    --secret-string file://app-settings.json
+  aws elasticbeanstalk restart-app-server --region us-east-1 --environment-name dlpnext-<slug>
+  ```
+
+  An `update-environment`, such as the next `frontend:deploy`, also refreshes them. Until then, instances keep the old values, and an instance added by scaling or replacement gets the new ones.
+
+- **A frontend created before the references existed** has no data. Recreate it (`frontend:destroy`, then `frontend:deploy`; its Cognito client ID changes), or add the references to it, which keeps its client:
+
+  ```bash
+  ARN=$(aws secretsmanager describe-secret --region us-east-1 --secret-id dlpnext/app-settings --query ARN --output text)
+  aws elasticbeanstalk update-environment --region us-east-1 --environment-name dlpnext-<slug> \
+    --option-settings $(for key in AWS_APPSYNC_GRAPHQL_ENDPOINT AWS_APPSYNC_API_KEY RIGHTS_APPSYNC_GRAPHQL_ENDPOINT RIGHTS_APPSYNC_API_KEY FEEDBACK_API_ENDPOINT; do
+      printf 'Namespace=aws:elasticbeanstalk:application:environmentsecrets,OptionName=%s,Value=%s:%s ' "$key" "$ARN" "$key"; done)
+  ```
+
 ## Create
 
 ### New feature backend, no frontend
@@ -117,13 +164,14 @@ Notes:
 - **The Beanstalk application version, `<slug>-<short SHA>`, holds only what runs the image:** a `Dockerrun.aws.json` naming it (container port 3000) and the commit's `.ebextensions/` (the settings every frontend shares, including the load balancer's health check on `/api/health`) and `.platform/nginx/` (the HTTP-to-HTTPS redirect).
 - The certificate defaults to the stored wildcard certificate for `*.dlp-access-dev.dlp.cloud.lib.vt.edu`. Pass `--certificate <ACM certificate ARN>` only to use a different one, which must be in the same account and region.
 - Add `--production` for a production-sized instance.
+- **Before creating the frontend, and before anything changes, it checks the account's [`dlpnext/app-settings` secret](#app-settings-secret-once-per-account)** has all five keys, and refuses, naming the secret or the missing keys, if not. The environment gets each key as an environment secret.
 - The frontend creates its own Cognito app client on the environment's pool. The provider named by the backend's `identity-provider` must exist on the pool, or creating the client fails.
 - A new environment is created on the newest version of the Docker on Amazon Linux 2023 platform branch.
 - It waits for the new environment, then points the branch's domain name at it. `npm run frontend:status` prints the URL and sign-in settings afterwards.
 
 ### Update a frontend
 
-Run the same command. When the branch's frontend exists, `frontend:deploy` only ships HEAD to it. It refuses if the frontend was created for another branch name with the same slug, or for another backend, or if its environment lacks the branch and backend tags (it was made some other way). It builds and pushes the commit's image unless the repository has it, then builds the commit's application version if the `dlpnext` application doesn't have it yet (a commit deployed before reuses its version), updates the environment to it, and waits for the update to finish. Settings made at creation (certificate, instance size, environment variables) aren't changed; change them with `aws elasticbeanstalk update-environment --option-settings`, or destroy and redeploy the frontend.
+Run the same command. When the branch's frontend exists, `frontend:deploy` only ships HEAD to it. It refuses if the frontend was created for another branch name with the same slug, or for another backend, or if its environment lacks the branch and backend tags (it was made some other way). It builds and pushes the commit's image unless the repository has it, then builds the commit's application version if the `dlpnext` application doesn't have it yet (a commit deployed before reuses its version), updates the environment to it, and waits for the update to finish. Settings made at creation (certificate, instance size, environment variables and the app-settings references) aren't changed; change them with `aws elasticbeanstalk update-environment --option-settings`, or destroy and redeploy the frontend.
 
 #### A frontend still on the Node.js platform
 

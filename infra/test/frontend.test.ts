@@ -277,6 +277,15 @@ describe("frontendDeploy", () => {
   const registry = `${awsAccountId}.dkr.ecr.us-east-1.amazonaws.com`;
   const imageUri = `${registry}/dlpnext:${commit}`;
   const loginPassword = "ecr-login-password";
+  const appSettingsArn = `arn:aws:secretsmanager:us-east-1:${awsAccountId}:secret:dlpnext/app-settings-XyZ123`;
+  /** The five keys of the account's app-settings secret, with fake values. */
+  const APP_SETTINGS = {
+    AWS_APPSYNC_GRAPHQL_ENDPOINT: "https://legacy.example/graphql",
+    AWS_APPSYNC_API_KEY: "da2-legacy-api-key",
+    RIGHTS_APPSYNC_GRAPHQL_ENDPOINT: "https://rights.example/graphql",
+    RIGHTS_APPSYNC_API_KEY: "da2-rights-api-key",
+    FEEDBACK_API_ENDPOINT: "https://feedback.example",
+  };
 
   /** The value after `flag` in `args`. */
   const flagValue = (args: readonly string[], name: string) =>
@@ -319,6 +328,8 @@ describe("frontendDeploy", () => {
     imageFailure = undefined as string | undefined,
     /** Denies batch-get-image, from the start or only once a push was tried. */
     imageReadDenied = false as boolean | "after-push",
+    /** The app-settings secret's string, or null when it doesn't exist. */
+    appSettings = JSON.stringify(APP_SETTINGS) as string | null,
     tags = {
       "dlpnext:branch": "whunter/feature",
       "dlpnext:backend-env": "dev",
@@ -540,6 +551,20 @@ describe("frontendDeploy", () => {
                     },
                   ]
                 : [],
+          });
+        case "secretsmanager get-secret-value":
+          expect(flagValue(args, "--secret-id")).toBe("dlpnext/app-settings");
+          if (appSettings === null) {
+            throw new CommandError(
+              "aws",
+              254,
+              "An error occurred (ResourceNotFoundException) when calling the GetSecretValue operation: Secrets Manager can't find the specified secret.",
+            );
+          }
+          return json({
+            ARN: appSettingsArn,
+            Name: "dlpnext/app-settings",
+            SecretString: appSettings,
           });
         case "secretsmanager create-secret":
         case "secretsmanager put-secret-value": {
@@ -1541,6 +1566,17 @@ describe("frontendDeploy", () => {
           OptionName: "COGNITO_CLIENT_SECRET",
           Value: secretArn,
         },
+        ...[
+          "AWS_APPSYNC_GRAPHQL_ENDPOINT",
+          "AWS_APPSYNC_API_KEY",
+          "RIGHTS_APPSYNC_GRAPHQL_ENDPOINT",
+          "RIGHTS_APPSYNC_API_KEY",
+          "FEEDBACK_API_ENDPOINT",
+        ].map((key) => ({
+          Namespace: "aws:elasticbeanstalk:application:environmentsecrets",
+          OptionName: key,
+          Value: `${appSettingsArn}:${key}`,
+        })),
       ]);
       expect(JSON.parse(flagValue(created[7].args, "--change-batch"))).toEqual({
         Changes: [
@@ -1631,6 +1667,106 @@ describe("frontendDeploy", () => {
         /dlpnext\/whunter-feature\/cognito-client-secret is scheduled for deletion/,
       );
       expect(writes(run.commands)).toEqual([]);
+    });
+
+    describe("the app-settings secret", () => {
+      test("refuses, changing nothing, when it doesn't exist, naming it", async () => {
+        const { run, io } = setup({ appSettings: null });
+
+        await expect(
+          frontendDeploy(["--backend-env", "dev"], undefined, io),
+        ).rejects.toThrow(
+          /The app-settings secret dlpnext\/app-settings doesn't exist\. Create it by hand .* AWS_APPSYNC_GRAPHQL_ENDPOINT, AWS_APPSYNC_API_KEY, RIGHTS_APPSYNC_GRAPHQL_ENDPOINT, RIGHTS_APPSYNC_API_KEY, FEEDBACK_API_ENDPOINT/,
+        );
+        expect(writes(run.commands)).toEqual([]);
+        expect(imageCommands(run.commands)).toEqual([]);
+      });
+
+      test("refuses, changing nothing, when it lacks a key, naming the key", async () => {
+        const { run, io } = setup({
+          appSettings: JSON.stringify({
+            ...APP_SETTINGS,
+            AWS_APPSYNC_API_KEY: undefined,
+          }),
+        });
+
+        await expect(
+          frontendDeploy(["--backend-env", "dev"], undefined, io),
+        ).rejects.toThrow(
+          "The app-settings secret dlpnext/app-settings has no AWS_APPSYNC_API_KEY key.",
+        );
+        expect(writes(run.commands)).toEqual([]);
+      });
+
+      test("names every missing key", async () => {
+        const { run, io } = setup({
+          appSettings: JSON.stringify({
+            AWS_APPSYNC_GRAPHQL_ENDPOINT: "https://legacy.example/graphql",
+          }),
+        });
+
+        await expect(
+          frontendDeploy(["--backend-env", "dev"], undefined, io),
+        ).rejects.toThrow(
+          "has no AWS_APPSYNC_API_KEY, RIGHTS_APPSYNC_GRAPHQL_ENDPOINT, RIGHTS_APPSYNC_API_KEY, FEEDBACK_API_ENDPOINT keys.",
+        );
+        expect(writes(run.commands)).toEqual([]);
+      });
+
+      test("refuses one that isn't a JSON object, without quoting its value", async () => {
+        for (const appSettings of [
+          "da2-not-json-value",
+          '"da2-a-json-string"',
+          "[]",
+        ]) {
+          const { run, io } = setup({ appSettings });
+
+          const error = await frontendDeploy(
+            ["--backend-env", "dev"],
+            undefined,
+            io,
+          ).catch((e: Error) => e);
+          expect((error as Error).message).toMatch(
+            /^The app-settings secret dlpnext\/app-settings isn't a JSON object\./,
+          );
+          expect((error as Error).message).not.toContain("da2-");
+          expect(writes(run.commands)).toEqual([]);
+        }
+      });
+
+      test("passes failures other than a missing secret through, e.g. access denied", async () => {
+        const { io, run } = setup();
+        const denying = Object.assign(
+          (...args: Parameters<typeof run>) => {
+            if (args[1][1] === "get-secret-value") {
+              throw new CommandError(
+                "aws",
+                254,
+                "An error occurred (AccessDeniedException) when calling the GetSecretValue operation",
+              );
+            }
+            return run(...args);
+          },
+          { commands: run.commands },
+        );
+        io.runner = () => denying;
+
+        await expect(
+          frontendDeploy(["--backend-env", "dev"], undefined, io),
+        ).rejects.toThrow(/AccessDeniedException/);
+        expect(writes(run.commands)).toEqual([]);
+      });
+
+      test("keeps its values out of command lines, settings and output", async () => {
+        const { run, io, output } = setup();
+
+        await frontendDeploy(["--backend-env", "dev"], undefined, io);
+
+        const everything = JSON.stringify([run.commands, output]);
+        for (const value of Object.values(APP_SETTINGS)) {
+          expect(everything).not.toContain(value);
+        }
+      });
     });
 
     test("updates an existing secret, and reuses an existing version, e.g. after a failed first run", async () => {
@@ -1849,6 +1985,22 @@ describe("frontendDeploy", () => {
       expect(output.join("\n")).toMatch(
         /dlpnext-whunter-feature is running whunter-feature-0123456 \(Ready, health Green\)/,
       );
+    });
+
+    test("leaves the app settings as they are, without reading the secret", async () => {
+      const { run, io } = setup({
+        appExists: true,
+        environmentExists: true,
+        appSettings: null,
+      });
+
+      expect(
+        await frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).toBe(0);
+
+      expect(
+        run.commands.filter(({ args }) => args[1] === "get-secret-value"),
+      ).toEqual([]);
     });
 
     test("waits for the update to finish before reporting status and health", async () => {

@@ -9,6 +9,7 @@ import {
   userPoolIdParameterName,
 } from "../config/environments";
 import {
+  APP_SETTINGS_KEYS,
   CALLBACK_PATH,
   CONTAINER_PORT,
   FRONTEND_APPLICATION,
@@ -31,6 +32,7 @@ import {
 import { ensureApplication, FrontendPlan } from "./frontend";
 import { ensureImage, FrontendImage, withWorkDir } from "./image";
 import {
+  findAppSettings,
   findHostedZone,
   findSecret,
   findSolutionStack,
@@ -74,6 +76,7 @@ export function deployFrontend(
   const hostedZoneId = findHostedZone(run);
   const secretExists = checkSecret(plan, run);
   const solutionStack = findSolutionStack(run);
+  const appSettingsArn = findAppSettings(run);
 
   ensureImage(image, run, log);
   ensureApplication(backend.serviceRoleArn, run);
@@ -95,6 +98,7 @@ export function deployFrontend(
       backend,
       client,
       secretArn,
+      appSettingsArn,
       label,
       solutionStack,
       run,
@@ -611,6 +615,7 @@ function dynamicSettings(
   backend: Backend,
   client: Client,
   secretArn: string,
+  appSettingsArn: string,
 ): { Namespace: string; OptionName: string; Value: string }[] {
   const settings: [string, string, string][] = [
     // Beanstalk picks the load balancer only from settings passed when the
@@ -646,6 +651,13 @@ function dynamicSettings(
       "COGNITO_CLIENT_SECRET",
       secretArn,
     ],
+    // Each key of the account's app settings, by `<ARN>:<key>` reference,
+    // which needs a platform version from 13 Jan 2026 or later.
+    ...APP_SETTINGS_KEYS.map((key): [string, string, string] => [
+      "aws:elasticbeanstalk:application:environmentsecrets",
+      key,
+      `${appSettingsArn}:${key}`,
+    ]),
   ];
   return settings.map(([Namespace, OptionName, Value]) => ({
     Namespace,
@@ -659,6 +671,7 @@ function createEnvironment(
   backend: Backend,
   client: Client,
   secretArn: string,
+  appSettingsArn: string,
   label: string,
   solutionStack: string,
   run: CommandRunner,
@@ -683,7 +696,9 @@ function createEnvironment(
       { Key: BACKEND_ENV_TAG, Value: plan.backendEnv },
     ]),
     "--option-settings",
-    JSON.stringify(dynamicSettings(plan, backend, client, secretArn)),
+    JSON.stringify(
+      dynamicSettings(plan, backend, client, secretArn, appSettingsArn),
+    ),
   ]);
 }
 
