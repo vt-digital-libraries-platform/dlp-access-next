@@ -11,9 +11,9 @@
 - [x] The plan shows the value before the prompt
 - [x] A new environment gets `REP_TYPE` and the `dlpnext:rep-type` tag
 - [x] A redeploy doesn't change `REP_TYPE`
-- [ ] A frontend created with a non-default value shows that site
+- [x] A frontend created with a non-default value shows that site
 - [x] Tests and `docs/deployment.md` updated
 
 A redeploy that passes a different `--rep-type` from the environment's `dlpnext:rep-type` tag is refused before the prompt, with destroy-and-redeploy commands; leaving the option out keeps the frontend's site, and the plan shows it. A frontend created before this ticket has no tag and counts as `federated`. The value is lowercased, as the app reads it, and is limited to letters, digits and `_ . -`, 1 to 64 characters.
 
-Left for a human: the unticked box needs a real frontend created with, e.g., `--rep-type iawa`, checking that its home page and browse pages show that site's collections.
+Verified on 2026-12-07 against `dlpnext-whunter-test-iawa`, created at `6aaefce` with `--rep-type iawa` on Docker AL2023 v4.14.5 (Ready/Green). It has `REP_TYPE=iawa` and the tag `dlpnext:rep-type=iawa`. `/about/metadata`, which reads the site record by `REP_TYPE`, shows the headline "IAWA", where the federated `local-eb-deploy` shows "Virginia Tech Digital Libraries". The home and browse pages are still placeholders, and don't read the site yet.
