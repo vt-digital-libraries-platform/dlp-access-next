@@ -1,5 +1,4 @@
 import * as fs from "fs";
-import * as os from "os";
 import * as path from "path";
 import { awsJson, CommandRunner } from "../command-runner";
 import {
@@ -11,8 +10,11 @@ import {
 } from "../config/environments";
 import {
   CALLBACK_PATH,
+  CONTAINER_PORT,
   FRONTEND_APPLICATION,
   LOCAL_ORIGIN,
+  onPlatformBranch,
+  PLATFORM_BRANCH,
 } from "../config/web";
 import {
   BACKEND_ENV_TAG,
@@ -27,6 +29,7 @@ import {
   waitForEnvironment,
 } from "./environment";
 import { ensureApplication, FrontendPlan } from "./frontend";
+import { ensureImage, FrontendImage, withWorkDir } from "./image";
 import {
   findHostedZone,
   findSecret,
@@ -49,19 +52,20 @@ interface Client {
 }
 
 /**
- * Deploys the commit to the plan's frontend. A branch without a frontend gets
- * one end to end: Cognito client, secret, Beanstalk environment and DNS
- * record. Everything is read, and every refusal made, before anything changes.
+ * Deploys the commit's image to the plan's frontend, building and pushing it
+ * first unless the repository has it. A branch without a frontend gets one
+ * end to end: Cognito client, secret, Beanstalk environment and DNS record.
+ * Everything is read, and every refusal made, before anything changes.
  */
 export function deployFrontend(
   plan: FrontendPlan,
-  commit: string,
+  image: FrontendImage,
   run: CommandRunner,
   log: (text: string) => void,
 ): void {
   const existing = describeEnvironment(plan, run);
   if (existing) {
-    redeploy(plan, existing, commit, run, log);
+    redeploy(plan, existing, image, run, log);
     return;
   }
 
@@ -71,6 +75,7 @@ export function deployFrontend(
   const secretExists = checkSecret(plan, run);
   const solutionStack = findSolutionStack(run);
 
+  ensureImage(image, run, log);
   ensureApplication(backend.serviceRoleArn, run);
   let client: Client;
   if (clientId === undefined) {
@@ -83,7 +88,7 @@ export function deployFrontend(
 
   withWorkDir((workDir) => {
     const secretArn = writeSecret(plan, client, secretExists, workDir, run);
-    const label = ensureVersion(plan, commit, workDir, run);
+    const label = ensureVersion(plan, image, workDir, run);
     log(`Creating ${plan.environmentName} from ${label}...`);
     createEnvironment(
       plan,
@@ -122,21 +127,23 @@ export function versionLabel(plan: FrontendPlan, commit: string): string {
 function redeploy(
   plan: FrontendPlan,
   existing: Environment,
-  commit: string,
+  image: FrontendImage,
   run: CommandRunner,
   log: (text: string) => void,
 ): void {
   checkTags(plan, existing, run);
+  checkPlatform(plan, existing);
   const hostedZoneId = findHostedZone(run);
   const environment = waitUntilReady(plan, existing, run, log);
+  ensureImage(image, run, log);
   upsertRecord(plan, hostedZoneId, environment.CNAME, run);
-  const label = versionLabel(plan, commit);
+  const label = versionLabel(plan, image.commit);
   const reuseVersion = versionExists(label, run);
   log(
     `Deploying ${reuseVersion ? "the existing version " : ""}${label} to ${plan.environmentName}...`,
   );
   if (!reuseVersion) {
-    withWorkDir((workDir) => createVersion(plan, commit, label, workDir, run));
+    withWorkDir((workDir) => createVersion(plan, image, label, workDir, run));
   }
   // Only the version changes: an option setting passed here would take
   // precedence over .ebextensions and freeze that option.
@@ -199,16 +206,6 @@ function updateErrors(
       "ERROR",
     ]).Events as { Message: string }[]
   ).map(({ Message }) => Message);
-}
-
-/** Runs `fn` with a new temporary directory, deleted afterwards. */
-function withWorkDir<T>(fn: (workDir: string) => T): T {
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "dlpnext-deploy-"));
-  try {
-    return fn(workDir);
-  } finally {
-    fs.rmSync(workDir, { recursive: true, force: true });
-  }
 }
 
 /** What a redeploy waits through before the environment can take a deploy. */
@@ -282,6 +279,25 @@ function checkTags(
         `and its Cognito client is on that backend's user pool.\n${recreate}`,
     );
   }
+}
+
+/**
+ * Refuses an environment on another platform, such as the Node.js platform
+ * frontends used before they ran a container: a version can't change it, and
+ * there is no migration. Recreating the frontend keeps its URL.
+ */
+function checkPlatform(plan: FrontendPlan, environment: Environment): void {
+  if (onPlatformBranch(environment.SolutionStackName)) {
+    return;
+  }
+  throw new Error(
+    `${plan.environmentName} runs on "${environment.SolutionStackName}", not ${PLATFORM_BRANCH.runtime} on ${PLATFORM_BRANCH.os}, ` +
+      `so it can't run the app's container image.\n` +
+      `Destroy it, then deploy again to recreate it on ${PLATFORM_BRANCH.runtime}:\n` +
+      `  npm run frontend:destroy -- --backend-env ${plan.backendEnv} --branch ${plan.branch}\n` +
+      `  npm run frontend:deploy -- --backend-env ${plan.backendEnv}\n` +
+      `Its URL, ${plan.appUrl}, stays the same; its Cognito client ID changes.`,
+  );
 }
 
 /** What the backend publishes in SSM for its frontends, read in one call. */
@@ -464,31 +480,74 @@ function versionExists(label: string, run: CommandRunner): boolean {
 /** Makes sure the application has the commit's version and returns its label. */
 function ensureVersion(
   plan: FrontendPlan,
-  commit: string,
+  image: FrontendImage,
   workDir: string,
   run: CommandRunner,
 ): string {
-  const label = versionLabel(plan, commit);
+  const label = versionLabel(plan, image.commit);
   if (!versionExists(label, run)) {
-    createVersion(plan, commit, label, workDir, run);
+    createVersion(plan, image, label, workDir, run);
   }
   return label;
 }
 
 /**
- * Creates the application version `label` from the commit. The bundle is
- * `git archive` of the commit, which leaves out the paths marked
- * export-ignore.
+ * The paths of the commit a source bundle ships besides `Dockerrun.aws.json`:
+ * the settings every frontend shares, and nginx's HTTPS redirect. The app
+ * itself is in the image.
  */
+export const BUNDLED_PATHS = [".ebextensions", ".platform/nginx"];
+
+/**
+ * Writes the source bundle that runs the image: a zip of `Dockerrun.aws.json`
+ * and the commit's `BUNDLED_PATHS`. `workDir` holds `Dockerrun.aws.json`
+ * meanwhile.
+ */
+export function writeSourceBundle(
+  image: Pick<FrontendImage, "commit" | "uri">,
+  bundle: string,
+  workDir: string,
+  run: CommandRunner,
+): void {
+  const dockerrun = path.join(workDir, "Dockerrun.aws.json");
+  fs.writeFileSync(
+    dockerrun,
+    JSON.stringify(
+      {
+        AWSEBDockerrunVersion: "1",
+        Image: { Name: image.uri, Update: "true" },
+        Ports: [{ ContainerPort: CONTAINER_PORT }],
+      },
+      null,
+      2,
+    ),
+  );
+  try {
+    // --add-file puts the file at the root of the archive, by its name.
+    run("git", [
+      "archive",
+      "--format=zip",
+      `--output=${bundle}`,
+      `--add-file=${dockerrun}`,
+      image.commit,
+      "--",
+      ...BUNDLED_PATHS,
+    ]);
+  } finally {
+    fs.rmSync(dockerrun, { force: true });
+  }
+}
+
+/** Creates the application version `label`, which runs the commit's image. */
 function createVersion(
   plan: FrontendPlan,
-  commit: string,
+  image: FrontendImage,
   label: string,
   workDir: string,
   run: CommandRunner,
 ): void {
   const bundle = path.join(workDir, `${label}.zip`);
-  run("git", ["archive", "--format=zip", `--output=${bundle}`, commit]);
+  writeSourceBundle(image, bundle, workDir, run);
   const bucket = awsJson(run, ["elasticbeanstalk", "create-storage-location"])
     .S3Bucket as string;
   const key = `${FRONTEND_APPLICATION}/${label}.zip`;
@@ -501,7 +560,7 @@ function createVersion(
     "--version-label",
     label,
     "--description",
-    `commit ${commit} of ${plan.branch}`,
+    `commit ${image.commit} of ${plan.branch}`,
     "--source-bundle",
     `S3Bucket=${bucket},S3Key=${key}`,
   ]);

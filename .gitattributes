@@ -1,5 +1,6 @@
-# frontend:deploy bundles `git archive` of HEAD, which leaves out every path
-# marked export-ignore: committed files the Next.js server doesn't need.
+# frontend:deploy builds the app's image from `git archive` of HEAD, which
+# leaves out every path marked export-ignore: committed files the image
+# doesn't need. .dockerignore then trims the build context further.
 # Leading slashes anchor a pattern to the repository root; a pattern without a
 # slash matches at any depth.
 /.github export-ignore

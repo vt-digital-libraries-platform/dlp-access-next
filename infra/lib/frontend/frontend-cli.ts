@@ -9,6 +9,7 @@ import {
 import { FRONTEND_REGION } from "../config/web";
 import { deployFrontend } from "./deploy";
 import { destroyFrontend } from "./destroy";
+import { planImage } from "./image";
 import {
   requireBackend,
   FrontendPlan,
@@ -29,8 +30,9 @@ export interface FrontendIO {
 }
 
 /**
- * `frontend:deploy`: plans the frontend, confirms, and deploys the commit at
- * HEAD, creating the frontend if the branch has none. Returns the exit code.
+ * `frontend:deploy`: plans the frontend and its image, confirms, and deploys
+ * the commit at HEAD, creating the frontend if the branch has none. Returns
+ * the exit code.
  */
 export async function frontendDeploy(
   argv: readonly string[],
@@ -66,10 +68,14 @@ export async function frontendDeploy(
   if (warning) {
     io.log(`${alert(warning)}\n`);
   }
-  io.log(`About to deploy a frontend:\n\n${describeFrontendPlan(plan)}\n`);
   // Only the commit is deployed, so local edits are left out.
   const commit = run("git", ["rev-parse", "--verify", "HEAD"]).trim();
-  io.log(`App source: commit ${commit}\n`);
+  const image = planImage(commit, run);
+  io.log(`About to deploy a frontend:\n\n${describeFrontendPlan(plan)}\n`);
+  io.log(`App source: commit ${commit}`);
+  io.log(
+    `Image: ${image.uri} (${image.exists ? "already in the repository: reused, not rebuilt" : "built from the commit and pushed"})\n`,
+  );
   const changes = run("git", ["status", "--porcelain"])
     .split("\n")
     .filter(Boolean);
@@ -87,7 +93,7 @@ export async function frontendDeploy(
     return 1;
   }
 
-  deployFrontend(plan, commit, run, io.log);
+  deployFrontend(plan, image, run, io.log);
   return 0;
 }
 

@@ -1,4 +1,5 @@
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { Command, CommandError, RunnerOptions } from "../lib/command-runner";
 import {
@@ -27,16 +28,16 @@ import { fakeRunner } from "./fake-runner";
 const awsAccountId = "123456789012";
 
 /** The newest of the fake's solution stacks for the pinned platform branch. */
-const SOLUTION_STACK = "64bit Amazon Linux 2023 v6.12.3 running Node.js 24";
+const SOLUTION_STACK = "64bit Amazon Linux 2023 v4.12.3 running Docker";
 
 /** What the fake's list-available-solution-stacks returns. */
 const AVAILABLE_STACKS = [
-  "64bit Amazon Linux 2023 v6.9.10 running Node.js 24",
+  "64bit Amazon Linux 2023 v4.9.10 running Docker",
   SOLUTION_STACK,
-  "64bit Amazon Linux 2023 v6.11.8 running Node.js 24",
-  "64bit Amazon Linux 2023 v6.13.0 running Node.js 22",
-  "64bit Amazon Linux 2 v5.99.0 running Node.js 24",
-  "64bit Amazon Linux 2023 v4.7.0 running Docker",
+  "64bit Amazon Linux 2023 v4.11.8 running Docker",
+  "64bit Amazon Linux 2023 v6.13.0 running Node.js 24",
+  "64bit Amazon Linux 2 v4.99.0 running Docker",
+  "64bit Amazon Linux 2023 v4.13.0 running ECS",
 ];
 
 describe("latestSolutionStack", () => {
@@ -47,11 +48,11 @@ describe("latestSolutionStack", () => {
   test("refuses when the platform branch has no stack, e.g. once it is retired", () => {
     expect(() =>
       latestSolutionStack([
-        "64bit Amazon Linux 2023 v6.13.0 running Node.js 22",
-        "64bit Amazon Linux 2023 vbeta running Node.js 24",
+        "64bit Amazon Linux 2023 v6.13.0 running Node.js 24",
+        "64bit Amazon Linux 2023 vbeta running Docker",
       ]),
     ).toThrow(
-      /no solution stack for Node\.js 24 on 64bit Amazon Linux 2023.*PLATFORM_BRANCH/,
+      /no solution stack for Docker on 64bit Amazon Linux 2023.*PLATFORM_BRANCH/,
     );
   });
 });
@@ -197,13 +198,16 @@ describe("frontendDeploy", () => {
   const bucket = `elasticbeanstalk-us-east-1-${awsAccountId}`;
   const updatedAt = "2026-12-07T12:00:00.000Z";
   const environmentArn = `arn:aws:elasticbeanstalk:us-east-1:${awsAccountId}:environment/dlpnext/dlpnext-whunter-feature`;
+  const registry = `${awsAccountId}.dkr.ecr.us-east-1.amazonaws.com`;
+  const imageUri = `${registry}/dlpnext:${commit}`;
+  const loginPassword = "ecr-login-password";
 
   /** The value after `flag` in `args`. */
   const flagValue = (args: readonly string[], name: string) =>
     args[args.indexOf(name) + 1];
 
   /**
-   * Fakes the AWS and git state, and changes it as commands create
+   * Fakes the AWS, git and Docker state, and changes it as commands create
    * things. `appExists` says whether dlpnext exists yet, and `hasPolicy`
    * whether it has its version lifecycle policy.
    */
@@ -227,6 +231,10 @@ describe("frontendDeploy", () => {
     previouslyTerminated = false,
     updateFails = false,
     updateErrors = [] as string[],
+    docker = "running" as "running" | "stopped" | "missing",
+    repositoryExists = true,
+    imageExists = false,
+    platform = SOLUTION_STACK,
     tags = {
       "dlpnext:branch": "whunter/feature",
       "dlpnext:backend-env": "dev",
@@ -237,6 +245,7 @@ describe("frontendDeploy", () => {
           Status: environmentStatus,
           Health: health,
           VersionLabel: "whunter-feature-fedcba9",
+          SolutionStackName: platform,
         }
       : undefined;
     let waitsLeft = launchingWaits;
@@ -253,12 +262,42 @@ describe("frontendDeploy", () => {
       delete parameters[name];
     }
     const json = (value: unknown) => JSON.stringify(value);
-    const run = fakeRunner(({ executable, args }) => {
+    const loginInputs: (string | undefined)[] = [];
+    const streamed: string[] = [];
+    const run = fakeRunner(({ executable, args }, { input, stream }) => {
       const command = [executable, ...args].join(" ");
+      if (stream) streamed.push(command);
       if (command === "git branch --show-current") return `${branch}\n`;
       if (command === "git rev-parse --verify HEAD") return `${commit}\n`;
       if (command === "git status --porcelain") return status;
       if (executable === "git" && args[0] === "archive") return "";
+      if (executable === "tar") return "";
+      if (executable === "docker") {
+        if (docker === "missing") {
+          throw Object.assign(new Error("spawnSync docker ENOENT"), {
+            code: "ENOENT",
+          });
+        }
+        if (docker === "stopped") {
+          throw new CommandError(
+            "docker",
+            1,
+            "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+          );
+        }
+        switch (args[0]) {
+          case "info":
+            return "29.0.0\n";
+          case "build":
+            return "";
+          case "login":
+            loginInputs.push(input);
+            return "Login Succeeded\n";
+          case "push":
+            imageExists = true;
+            return "";
+        }
+      }
       if (executable !== "aws") {
         throw new Error(`unexpected command: ${command}`);
       }
@@ -266,6 +305,36 @@ describe("frontendDeploy", () => {
       switch (`${args[0]} ${args[1]}`) {
         case "sts get-caller-identity":
           return json({ Account: awsAccountId });
+        case "ecr describe-repositories":
+          expect(flagValue(args, "--repository-names")).toBe("dlpnext");
+          if (!repositoryExists) {
+            throw new CommandError(
+              "aws",
+              254,
+              "An error occurred (RepositoryNotFoundException) when calling the DescribeRepositories operation: The repository with name 'dlpnext' does not exist",
+            );
+          }
+          return json({
+            repositories: [
+              {
+                repositoryName: "dlpnext",
+                repositoryUri: `${registry}/dlpnext`,
+              },
+            ],
+          });
+        case "ecr describe-images":
+          expect(flagValue(args, "--repository-name")).toBe("dlpnext");
+          expect(flagValue(args, "--image-ids")).toBe(`imageTag=${commit}`);
+          if (!imageExists) {
+            throw new CommandError(
+              "aws",
+              254,
+              "An error occurred (ImageNotFoundException) when calling the DescribeImages operation",
+            );
+          }
+          return json({ imageDetails: [{ imageTags: [commit] }] });
+        case "ecr get-login-password":
+          return loginPassword;
         case "ssm get-parameter":
           if (!(name in parameters)) {
             throw new CommandError("aws", 254, "ParameterNotFound");
@@ -396,7 +465,11 @@ describe("frontendDeploy", () => {
             })),
           });
         case "elasticbeanstalk create-environment":
-          environment = { Status: "Launching", Health: "Grey" };
+          environment = {
+            Status: "Launching",
+            Health: "Grey",
+            SolutionStackName: flagValue(args, "--solution-stack-name"),
+          };
           return "{}";
         case "elasticbeanstalk update-environment":
           environment = {
@@ -477,16 +550,38 @@ describe("frontendDeploy", () => {
       },
       log: (text) => output.push(text),
     };
-    return { run, io, runnerOptions, questions, output, secretStrings };
+    return {
+      run,
+      io,
+      runnerOptions,
+      questions,
+      output,
+      secretStrings,
+      loginInputs,
+      streamed,
+    };
   }
 
-  /** The commands that change something in AWS. */
+  /** The commands that change something in AWS, an image push included. */
   const writes = (commands: Command[]) =>
     commands.filter(
       ({ executable, args }) =>
-        executable === "aws" &&
-        (args[0] === "s3" ||
-          /^(create|update|delete|put|change)-/.test(args[1] ?? "")),
+        (executable === "docker" && args[0] === "push") ||
+        (executable === "aws" &&
+          (args[0] === "s3" ||
+            /^(create|update|delete|put|change)-/.test(args[1] ?? ""))),
+    );
+
+  /** The commands that build or push the image. */
+  const imageCommands = (commands: Command[]) =>
+    commands.filter(
+      ({ executable, args }) =>
+        executable === "tar" ||
+        (executable === "docker" && args[0] !== "info") ||
+        (executable === "git" &&
+          args[0] === "archive" &&
+          args[1] === "--format=tar") ||
+        (args[0] === "ecr" && args[1] === "get-login-password"),
     );
 
   /** The commands that set up the shared application. */
@@ -497,14 +592,34 @@ describe("frontendDeploy", () => {
       ),
     );
 
-  /** The writes after the DNS record, which a redeploy upserts first. */
+  /** The writes after the DNS record, which a redeploy upserts first, after any push. */
   const writesAfterRecord = (commands: Command[]) => {
     const all = writes(commands);
-    expect(all[0].args[1]).toBe("change-resource-record-sets");
-    return all.slice(1);
+    const record = all.findIndex(
+      ({ args }) => args[1] === "change-resource-record-sets",
+    );
+    expect(all.slice(0, record).map(({ args }) => args[0])).toEqual(
+      all.slice(0, record).map(() => "push"),
+    );
+    return all.slice(record + 1);
   };
 
-  test("never runs the EB CLI: only aws and git", async () => {
+  /** The git archive that writes the commit's source bundle. */
+  const bundleCommand = {
+    executable: "git",
+    args: [
+      "archive",
+      "--format=zip",
+      expect.stringMatching(/^--output=.*whunter-feature-0123456\.zip$/),
+      expect.stringMatching(/^--add-file=.*\/Dockerrun\.aws\.json$/),
+      commit,
+      "--",
+      ".ebextensions",
+      ".platform/nginx",
+    ],
+  };
+
+  test("never runs the EB CLI: only aws, git, docker and tar", async () => {
     for (const options of [{}, { appExists: true, environmentExists: true }]) {
       const { run, io } = setup(options);
 
@@ -514,7 +629,8 @@ describe("frontendDeploy", () => {
 
       expect(
         run.commands.filter(
-          ({ executable }) => executable !== "aws" && executable !== "git",
+          ({ executable }) =>
+            !["aws", "git", "docker", "tar"].includes(executable),
         ),
       ).toEqual([]);
     }
@@ -672,6 +788,170 @@ describe("frontendDeploy", () => {
     expect(ebServiceRoleEnv(arn)).toBe(env);
   });
 
+  describe("the image", () => {
+    test.each([
+      [
+        "Docker isn't running",
+        { docker: "stopped" as const },
+        /Docker isn't running: start it.*\nCannot connect to the Docker daemon/s,
+      ],
+      [
+        "Docker isn't installed",
+        { docker: "missing" as const },
+        /Docker isn't installed.*Install Docker/,
+      ],
+      [
+        "the repository is missing",
+        { repositoryExists: false },
+        /no dlpnext ECR repository.*npm run deploy -- -c shared=true -c aws-account-id=\$ACCOUNT/,
+      ],
+    ])(
+      "refuses before the prompt, changing nothing, when %s",
+      async (_, options, error) => {
+        for (const environmentExists of [false, true]) {
+          const { run, io, questions } = setup({
+            ...options,
+            appExists: environmentExists,
+            environmentExists,
+          });
+
+          await expect(
+            frontendDeploy(["--backend-env", "dev"], undefined, io),
+          ).rejects.toThrow(error);
+
+          expect(questions).toEqual([]);
+          expect(writes(run.commands)).toEqual([]);
+          expect(imageCommands(run.commands)).toEqual([]);
+        }
+      },
+    );
+
+    test("is built from the commit's git archive, not the working tree, for linux/amd64, tagged with the full SHA, then pushed", async () => {
+      const { run, io, loginInputs, streamed } = setup();
+
+      expect(
+        await frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).toBe(0);
+
+      const [archive, extract, build, ...rest] = imageCommands(run.commands);
+      expect(archive).toEqual({
+        executable: "git",
+        args: [
+          "archive",
+          "--format=tar",
+          expect.stringMatching(/^--output=.*\/source\.tar$/),
+          commit,
+        ],
+      });
+      const tarball = archive.args[2].slice("--output=".length);
+      const workDir = path.dirname(tarball);
+      // A temporary directory, outside the repository's working tree.
+      expect(workDir.startsWith(os.tmpdir())).toBe(true);
+      expect(extract).toEqual({
+        executable: "tar",
+        args: ["-xf", tarball, "-C", path.join(workDir, "source")],
+      });
+      expect(build).toEqual({
+        executable: "docker",
+        args: [
+          "build",
+          "--platform",
+          "linux/amd64",
+          "--tag",
+          imageUri,
+          path.join(workDir, "source"),
+        ],
+      });
+      expect(rest).toEqual([
+        { executable: "aws", args: ["ecr", "get-login-password"] },
+        {
+          executable: "docker",
+          args: ["login", "--username", "AWS", "--password-stdin", registry],
+        },
+        { executable: "docker", args: ["push", imageUri] },
+      ]);
+      // The password goes in on stdin, never as an argument.
+      expect(loginInputs).toEqual([loginPassword]);
+      expect(
+        run.commands.filter(({ args }) => args.includes(loginPassword)),
+      ).toEqual([]);
+      expect(streamed).toEqual([
+        ["docker", ...build.args].join(" "),
+        `docker push ${imageUri}`,
+      ]);
+      // The work dir, and the extracted source with it, is removed.
+      expect(fs.existsSync(workDir)).toBe(false);
+    });
+
+    test("an image already tagged with the commit is reused, not rebuilt", async () => {
+      for (const environmentExists of [false, true]) {
+        const { run, io, output } = setup({
+          imageExists: true,
+          appExists: environmentExists,
+          environmentExists,
+        });
+
+        expect(
+          await frontendDeploy(["--backend-env", "dev"], undefined, io),
+        ).toBe(0);
+
+        expect(imageCommands(run.commands)).toEqual([]);
+        expect(output.join("\n")).toContain(`Reusing the image ${imageUri}.`);
+      }
+    });
+
+    test.each([
+      [false, "built from the commit and pushed"],
+      [true, "already in the repository: reused, not rebuilt"],
+    ])(
+      "the plan shows the image URI and whether it is built (image exists: %p)",
+      async (imageExists, how) => {
+        const { io, output } = setup({ imageExists, answer: "no" });
+
+        await frontendDeploy(["--backend-env", "dev"], undefined, io);
+
+        expect(output.join("\n")).toContain(`Image: ${imageUri} (${how})`);
+      },
+    );
+
+    test("is pushed only after the refusals: an environment tagged for another branch builds nothing", async () => {
+      const { run, io } = setup({
+        appExists: true,
+        environmentExists: true,
+        tags: { "dlpnext:branch": "other", "dlpnext:backend-env": "dev" },
+      });
+
+      await expect(
+        frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).rejects.toThrow(/is the frontend for branch "other"/);
+      expect(imageCommands(run.commands)).toEqual([]);
+    });
+  });
+
+  test("refuses, changing nothing, to redeploy a frontend on the Node.js platform, with destroy-and-redeploy guidance", async () => {
+    const { run, io } = setup({
+      appExists: true,
+      environmentExists: true,
+      platform: "64bit Amazon Linux 2023 v6.12.3 running Node.js 24",
+    });
+
+    await expect(
+      frontendDeploy(["--backend-env", "dev"], undefined, io),
+    ).rejects.toThrow(
+      new RegExp(
+        [
+          'dlpnext-whunter-feature runs on "64bit Amazon Linux 2023 v6\\.12\\.3 running Node\\.js 24", not Docker on 64bit Amazon Linux 2023',
+          "npm run frontend:destroy -- --backend-env dev --branch whunter/feature",
+          "npm run frontend:deploy -- --backend-env dev",
+          "https://whunter-feature\\.dlp-access-dev\\.dlp\\.cloud\\.lib\\.vt\\.edu, stays the same; its Cognito client ID changes",
+        ].join(".*"),
+        "s",
+      ),
+    );
+    expect(writes(run.commands)).toEqual([]);
+    expect(imageCommands(run.commands)).toEqual([]);
+  });
+
   describe("a first deploy", () => {
     const appUrl =
       "https://whunter-feature.dlp-access-dev.dlp.cloud.lib.vt.edu";
@@ -758,6 +1038,7 @@ describe("frontendDeploy", () => {
         (command) => !applicationSetup([command]).length,
       );
       expect(created).toEqual([
+        { executable: "docker", args: ["push", imageUri] },
         {
           executable: "aws",
           args: ["cognito-idp", "create-user-pool-client", ...clientSettings],
@@ -838,7 +1119,7 @@ describe("frontendDeploy", () => {
       ]);
       expect(secretStrings).toEqual(["new-secret"]);
 
-      const createEnvironment = created[5].args;
+      const createEnvironment = created[6].args;
       expect(JSON.parse(flagValue(createEnvironment, "--tags"))).toEqual([
         { Key: "dlpnext:branch", Value: "whunter/feature" },
         { Key: "dlpnext:backend-env", Value: "dev" },
@@ -893,7 +1174,7 @@ describe("frontendDeploy", () => {
           Value: secretArn,
         },
       ]);
-      expect(JSON.parse(flagValue(created[6].args, "--change-batch"))).toEqual({
+      expect(JSON.parse(flagValue(created[7].args, "--change-batch"))).toEqual({
         Changes: [
           {
             Action: "UPSERT",
@@ -1006,24 +1287,13 @@ describe("frontendDeploy", () => {
       expect(secretStrings).toEqual(["new-secret"]);
     });
 
-    test("bundles the commit with git archive", async () => {
-      const { run, io } = setup();
+    test("bundles Dockerrun.aws.json with the commit's .ebextensions and .platform/nginx", async () => {
+      const { run, io } = setup({ imageExists: true });
 
       await frontendDeploy(["--backend-env", "dev"], undefined, io);
 
-      const archive = run.commands.filter(
-        ({ executable, args }) => executable === "git" && args[0] === "archive",
-      );
-      expect(archive).toEqual([
-        {
-          executable: "git",
-          args: [
-            "archive",
-            "--format=zip",
-            expect.stringMatching(/^--output=.*whunter-feature-0123456\.zip$/),
-            commit,
-          ],
-        },
+      expect(run.commands.filter(({ args }) => args[0] === "archive")).toEqual([
+        bundleCommand,
       ]);
     });
 
@@ -1164,15 +1434,7 @@ describe("frontendDeploy", () => {
           ],
         },
       ]);
-      expect(run.commands).toContainEqual({
-        executable: "git",
-        args: [
-          "archive",
-          "--format=zip",
-          expect.stringMatching(/^--output=.*whunter-feature-0123456\.zip$/),
-          commit,
-        ],
-      });
+      expect(run.commands).toContainEqual(bundleCommand);
       expect(writesAfterRecord(run.commands)).toEqual([
         {
           executable: "aws",
@@ -1359,11 +1621,12 @@ describe("frontendDeploy", () => {
       expect(writes(run.commands)).toEqual([]);
     });
 
-    test("redeploying a commit already deployed reuses its existing version", async () => {
+    test("redeploying a commit already deployed reuses its existing version and image", async () => {
       const { run, io, output } = setup({
         appExists: true,
         environmentExists: true,
         versionExists: true,
+        imageExists: true,
       });
 
       expect(

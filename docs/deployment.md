@@ -8,11 +8,11 @@ How to create, update and destroy backends (the CDK app in `infra/`) and fronten
 - **Backend environment tiers**: `dev`, `pre-production` or `production`. These keep their tables when destroyed.
 - **Backend feature environments**: `f-<slug>`, such as `f-search`. It uses dev's settings, but its tables are deleted with its stacks.
 - **Shared stack**: `DlpAccessNext-Shared`, one per account. It holds the `dlpnext` ECR repository that every frontend's images are pushed to. It isn't part of any backend.
-- **Frontend**: one git branch of the Next.js app running against one backend: an Elastic Beanstalk environment `dlpnext-<slug>` in the account's shared `dlpnext` application, its own Cognito app client on the backend's user pool, the client's secret in Secrets Manager, and a DNS record. It isn't a CloudFormation stack; `frontend:deploy` and `frontend:destroy` create and remove those pieces. The slug is the branch name in lowercase, with every run of other characters replaced by `-` (`whunter/Multi_Env` becomes `whunter-multi-env`). The branch is served at `https://<slug>.dlp-access-dev.dlp.cloud.lib.vt.edu`.
+- **Frontend**: one git branch of the Next.js app running against one backend: an Elastic Beanstalk environment `dlpnext-<slug>` in the account's shared `dlpnext` application, running the commit's container image on the "Docker running on 64bit Amazon Linux 2023" platform, its own Cognito app client on the backend's user pool, the client's secret in Secrets Manager, and a DNS record. It isn't a CloudFormation stack; `frontend:deploy` and `frontend:destroy` create and remove those pieces. The slug is the branch name in lowercase, with every run of other characters replaced by `-` (`whunter/Multi_Env` becomes `whunter-multi-env`). The branch is served at `https://<slug>.dlp-access-dev.dlp.cloud.lib.vt.edu`.
 
 ## Before you start
 
-Run every command from `infra/` with credentials for the target account. `production` lives in a separate account from the others. The commands need only `node`, `git` and the AWS CLI; the EB CLI isn't used.
+Run every command from `infra/` with credentials for the target account. `production` lives in a separate account from the others. The commands need `node`, `git` (2.35 or later) and the AWS CLI; the EB CLI isn't used. `frontend:deploy` also needs Docker, installed and running, to build the app's image, and the account's [shared stack](#shared-stack-once-per-account) for the repository the image is pushed to. Its credentials need, besides the Beanstalk, Cognito, Secrets Manager, SSM, Route 53 and S3 permissions, `ecr:GetAuthorizationToken` and, on the `dlpnext` repository, `ecr:DescribeRepositories`, `ecr:DescribeImages` and the push actions (`ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage`).
 
 Placeholders used below:
 
@@ -112,14 +112,29 @@ Notes:
 - The backend's Api and Auth stacks must already be deployed: the frontend reads the API URL, user pool and identity provider from the backend's SSM parameters.
 - `--branch <name>` names the branch being deployed. It must match the checked-out branch, or HEAD must be detached (as in CI), since HEAD is what is deployed.
 - **The deploy ships the commit at HEAD, not your working tree.** Commit what you want deployed first. Uncommitted and untracked changes are left out, and listed before the prompt.
+- **Before the prompt, and before anything changes, it checks that Docker is running and that the account has the `dlpnext` repository** (from the [shared stack](#shared-stack-once-per-account)), and refuses, saying what to do, if not.
+- **The app runs as a container image, `<account>.dkr.ecr.us-east-1.amazonaws.com/dlpnext:<full commit SHA>`.** The plan shows the image and whether it will be built or reused. It is built from `git archive` of the commit, extracted to a temporary directory (so the paths marked `export-ignore` in `.gitattributes` and anything uncommitted are left out), for `linux/amd64` whatever your machine is, then pushed. If the repository already has the commit's tag, the build is skipped; tags are immutable, so an image is never replaced. On an Apple Silicon Mac the build runs under emulation and takes a few minutes.
+- **The Beanstalk application version, `<slug>-<short SHA>`, holds only what runs the image:** a `Dockerrun.aws.json` naming it (container port 3000) and the commit's `.ebextensions/` (the settings every frontend shares, including the load balancer's health check on `/api/health`) and `.platform/nginx/` (the HTTP-to-HTTPS redirect).
 - The certificate defaults to the stored wildcard certificate for `*.dlp-access-dev.dlp.cloud.lib.vt.edu`. Pass `--certificate <ACM certificate ARN>` only to use a different one, which must be in the same account and region.
 - Add `--production` for a production-sized instance.
 - The frontend creates its own Cognito app client on the environment's pool. The provider named by the backend's `identity-provider` must exist on the pool, or creating the client fails.
+- A new environment is created on the newest version of the Docker on Amazon Linux 2023 platform branch.
 - It waits for the new environment, then points the branch's domain name at it. `npm run frontend:status` prints the URL and sign-in settings afterwards.
 
 ### Update a frontend
 
-Run the same command. When the branch's frontend exists, `frontend:deploy` only ships HEAD to it. It refuses if the frontend was created for another branch name with the same slug, or for another backend, or if its environment lacks the branch and backend tags (it was made some other way). It builds the commit's application version if the `dlpnext` application doesn't have it yet (a commit deployed before reuses its version), updates the environment to it, and waits for the update to finish. Settings made at creation (certificate, instance size, environment variables) aren't changed; change them with `aws elasticbeanstalk update-environment --option-settings`, or destroy and redeploy the frontend.
+Run the same command. When the branch's frontend exists, `frontend:deploy` only ships HEAD to it. It refuses if the frontend was created for another branch name with the same slug, or for another backend, or if its environment lacks the branch and backend tags (it was made some other way). It builds and pushes the commit's image unless the repository has it, then builds the commit's application version if the `dlpnext` application doesn't have it yet (a commit deployed before reuses its version), updates the environment to it, and waits for the update to finish. Settings made at creation (certificate, instance size, environment variables) aren't changed; change them with `aws elasticbeanstalk update-environment --option-settings`, or destroy and redeploy the frontend.
+
+#### A frontend still on the Node.js platform
+
+Frontends created before the move to Docker run on the Node.js platform, and a redeploy refuses them: an environment can't change platform, and there is no automatic migration. Destroy the frontend and deploy it again, from its branch:
+
+```bash
+npm run frontend:destroy -- --backend-env <env> --branch <branch>
+npm run frontend:deploy -- --backend-env <env>
+```
+
+The URL stays the same. The new frontend gets a new Cognito app client, so its client ID changes; update anything that uses the old one, such as a local `.env`.
 
 ### New backend and new frontend together
 

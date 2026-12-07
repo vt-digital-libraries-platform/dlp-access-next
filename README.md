@@ -21,7 +21,7 @@ Each **backend environment** has its own Data, API, and Auth stacks. Backend "ti
 
 A **frontend** is one git branch of the app, served at `https://<branch slug>.dlp-access-dev.dlp.cloud.lib.vt.edu`. It is not a CDK stack: `npm run frontend:deploy` creates it, and it consists of:
 
-- an Elastic Beanstalk environment `dlpnext-<branch slug>` (Node.js, one instance behind an HTTPS load balancer) in the account's shared `dlpnext` application, tagged with its branch and backend environment
+- an Elastic Beanstalk environment `dlpnext-<branch slug>` (the commit's container image on the Docker platform, one instance behind an HTTPS load balancer) in the account's shared `dlpnext` application, tagged with its branch and backend environment
 - a Cognito app client `dlpnext-<branch slug>` on the backend environment's user pool, with its secret in Secrets Manager at `dlpnext/<branch slug>/cognito-client-secret`
 - a CNAME for its domain in the `dlp.cloud.lib.vt.edu` hosted zone
 
@@ -48,14 +48,14 @@ Locally, put Cognito config in `.env.local` (git-ignored)
 
 Data pages read the legacy AppSync API and the site's settings from these variables. They're read on the server when a request arrives, never built into the app, so one build serves any backend or site:
 
-| Variable                          | Value                                                                    |
-| --------------------------------- | ------------------------------------------------------------------------ |
-| `AWS_APPSYNC_GRAPHQL_ENDPOINT`    | The legacy AppSync API's GraphQL URL.                                    |
-| `AWS_APPSYNC_API_KEY`             | Its API key.                                                             |
-| `RIGHTS_APPSYNC_GRAPHQL_ENDPOINT` | The rights-statements AppSync API's GraphQL URL.                         |
-| `RIGHTS_APPSYNC_API_KEY`          | Its API key.                                                             |
-| `FEEDBACK_API_ENDPOINT`           | The feedback API's base URL; the feedback form posts to `<url>/submit`.  |
-| `REP_TYPE`                        | Optional. The site to serve, such as `iawa`. Defaults to `federated`.    |
+| Variable                          | Value                                                                   |
+| --------------------------------- | ----------------------------------------------------------------------- |
+| `AWS_APPSYNC_GRAPHQL_ENDPOINT`    | The legacy AppSync API's GraphQL URL.                                   |
+| `AWS_APPSYNC_API_KEY`             | Its API key.                                                            |
+| `RIGHTS_APPSYNC_GRAPHQL_ENDPOINT` | The rights-statements AppSync API's GraphQL URL.                        |
+| `RIGHTS_APPSYNC_API_KEY`          | Its API key.                                                            |
+| `FEEDBACK_API_ENDPOINT`           | The feedback API's base URL; the feedback form posts to `<url>/submit`. |
+| `REP_TYPE`                        | Optional. The site to serve, such as `iawa`. Defaults to `federated`.   |
 
 `npm run dev:aws` starts `next dev` with all but `REP_TYPE` loaded from the account's `dlpnext/app-settings` secret (a JSON object with those keys, made by hand outside CDK, like the user pool). It needs the AWS CLI, logged in to the account.
 

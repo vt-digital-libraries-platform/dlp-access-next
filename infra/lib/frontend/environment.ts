@@ -24,6 +24,8 @@ export interface Environment {
   readonly Health: string;
   /** The Beanstalk endpoint, `<CNAME prefix>.<region>.elasticbeanstalk.com`. */
   readonly CNAME: string;
+  /** The platform, e.g. `64bit Amazon Linux 2023 v4.7.0 running Docker`. */
+  readonly SolutionStackName: string;
   /** The application version running, absent while none is. */
   readonly VersionLabel?: string;
 }
