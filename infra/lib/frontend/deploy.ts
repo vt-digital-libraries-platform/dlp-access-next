@@ -137,8 +137,9 @@ function redeploy(
   run: CommandRunner,
   log: (text: string) => void,
 ): void {
+  const tags = checkTags(plan, existing, run);
   checkPlatform(plan, existing);
-  checkRepType(plan, checkTags(plan, existing, run));
+  checkRepType(plan, tags);
   const hostedZoneId = findHostedZone(run);
   const environment = waitUntilReady(plan, existing, run, log);
   ensureImage(image, run, log);
@@ -334,7 +335,7 @@ function checkRepType(
         `REP_TYPE is set when a frontend is created, and a redeploy keeps it.\n` +
         `To change it, destroy the frontend, then deploy it again:\n` +
         `  npm run frontend:destroy -- --backend-env ${plan.backendEnv} --branch ${plan.branch}\n` +
-        `  npm run frontend:deploy -- --backend-env ${plan.backendEnv} --rep-type ${plan.repType}\n` +
+        `  npm run frontend:deploy -- --backend-env ${plan.backendEnv} --branch ${plan.branch} --rep-type ${plan.repType}\n` +
         `Its URL, ${plan.appUrl}, stays the same; its Cognito client ID changes.`,
     );
   }

@@ -181,15 +181,15 @@ export function frontendSecretName(slug: string): string {
 }
 
 /**
- * The region the shared Beanstalk application, and so every frontend, lives
- * in. A frontend can only attach to a backend in this region.
- */
-/**
  * The site a frontend serves when `--rep-type` is left out: the app's own
  * default when `REP_TYPE` is unset (src/app/_utils/fetchUtils/repType.ts).
  */
 export const DEFAULT_REP_TYPE = "federated";
 
+/**
+ * The region the shared Beanstalk application, and so every frontend, lives
+ * in. A frontend can only attach to a backend in this region.
+ */
 export const FRONTEND_REGION = "us-east-1";
 
 /** The Beanstalk application every frontend's environment lives in, one per account. */

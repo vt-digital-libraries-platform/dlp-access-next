@@ -1379,12 +1379,19 @@ describe("frontendDeploy", () => {
     ];
 
     /** The option settings `create-environment` was given. */
-    const optionSettings = (commands: Command[]) => {
+    /** The JSON value of a `create-environment` flag. */
+    const createEnvironmentFlag = (commands: Command[], flag: string) => {
       const create = commands.find(
         ({ args }) => args[1] === "create-environment",
       );
-      return JSON.parse(flagValue(create!.args, "--option-settings"));
+      return JSON.parse(flagValue(create!.args, flag));
     };
+    /** The option settings `create-environment` was given. */
+    const optionSettings = (commands: Command[]) =>
+      createEnvironmentFlag(commands, "--option-settings");
+    /** The tags `create-environment` was given. */
+    const environmentTags = (commands: Command[]) =>
+      createEnvironmentFlag(commands, "--tags");
 
     test("reads the backend's parameters in one call", async () => {
       const { run, io } = setup();
@@ -1520,8 +1527,7 @@ describe("frontendDeploy", () => {
       ]);
       expect(secretStrings).toEqual(["new-secret"]);
 
-      const createEnvironment = created[6].args;
-      expect(JSON.parse(flagValue(createEnvironment, "--tags"))).toEqual([
+      expect(environmentTags(run.commands)).toEqual([
         { Key: "dlpnext:branch", Value: "whunter/feature" },
         { Key: "dlpnext:backend-env", Value: "dev" },
         { Key: "dlpnext:rep-type", Value: "federated" },
@@ -1609,13 +1615,6 @@ describe("frontendDeploy", () => {
     });
 
     describe("--rep-type", () => {
-      /** The tags `create-environment` was given. */
-      const environmentTags = (commands: Command[]) => {
-        const create = commands.find(
-          ({ args }) => args[1] === "create-environment",
-        );
-        return JSON.parse(flagValue(create!.args, "--tags"));
-      };
       const repTypeSetting = (commands: Command[]) =>
         optionSettings(commands).filter(
           ({ OptionName }: { OptionName: string }) => OptionName === "REP_TYPE",
@@ -2296,13 +2295,13 @@ describe("frontendDeploy", () => {
             io,
           ),
         ).rejects.toThrow(
-          /dlpnext-whunter-feature serves site "iawa", not "federated".*npm run frontend:destroy -- --backend-env dev --branch whunter\/feature\n.*npm run frontend:deploy -- --backend-env dev --rep-type federated/s,
+          /dlpnext-whunter-feature serves site "iawa", not "federated".*npm run frontend:destroy -- --backend-env dev --branch whunter\/feature\n.*npm run frontend:deploy -- --backend-env dev --branch whunter\/feature --rep-type federated/s,
         );
         expect(questions).toEqual([]);
         expect(writes(run.commands)).toEqual([]);
       });
 
-      test("counts a frontend created before --rep-type, with no tag, as the default site", async () => {
+      test("shows a frontend created before --rep-type, with no tag, as serving the default site", async () => {
         const { io, output } = setup({
           appExists: true,
           environmentExists: true,
@@ -2318,13 +2317,16 @@ describe("frontendDeploy", () => {
         expect(output.join("\n")).toMatch(
           /Site \(REP_TYPE\)\s+federated \(no dlpnext:rep-type tag: REP_TYPE is unset, so the app uses federated\)/,
         );
+      });
 
-        const other = setup({ appExists: true, environmentExists: true });
+      test("refuses another --rep-type for a frontend created before --rep-type, which serves the default site", async () => {
+        const { io } = setup({ appExists: true, environmentExists: true });
+
         await expect(
           frontendDeploy(
             ["--backend-env", "dev", "--rep-type", "iawa"],
             undefined,
-            other.io,
+            io,
           ),
         ).rejects.toThrow(/serves site "federated", not "iawa"/);
       });
