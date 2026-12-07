@@ -30,7 +30,6 @@ const awsAccountId = "123456789012";
 /** The newest of the fake's solution stacks for the pinned platform branch. */
 const SOLUTION_STACK = "64bit Amazon Linux 2023 v4.12.3 running Docker";
 
-/** What the fake's list-available-solution-stacks returns. */
 /** The image manifest `docker build --provenance=false --sbom=false` pushes. */
 const APP_MANIFEST = {
   schemaVersion: 2,
@@ -73,20 +72,41 @@ const ATTESTATION_MANIFEST = {
   ],
 };
 
-/** An index, as buildx pushes with attestations on, rather than one image. */
+/**
+ * An index, as a build pushes with attestations on or with Docker's
+ * containerd image store: the app's linux/amd64 image, by its digest in the
+ * fake's MANIFESTS, and its attestation.
+ */
 const IMAGE_INDEX = {
   schemaVersion: 2,
   mediaType: "application/vnd.oci.image.index.v1+json",
   manifests: [
     {
       mediaType: "application/vnd.oci.image.manifest.v1+json",
-      digest: "sha256:b2dd",
+      digest: "sha256:app",
       size: 1234,
       platform: { architecture: "amd64", os: "linux" },
+    },
+    {
+      mediaType: "application/vnd.oci.image.manifest.v1+json",
+      digest: "sha256:attestation",
+      size: 567,
+      annotations: {
+        "vnd.docker.reference.digest": "sha256:app",
+        "vnd.docker.reference.type": "attestation-manifest",
+      },
+      platform: { architecture: "unknown", os: "unknown" },
     },
   ],
 };
 
+/** The manifests the fake's repository has by digest, an index's entries. */
+const MANIFESTS: Record<string, object> = {
+  "sha256:app": APP_MANIFEST,
+  "sha256:attestation": ATTESTATION_MANIFEST,
+};
+
+/** What the fake's list-available-solution-stacks returns. */
 const AVAILABLE_STACKS = [
   "64bit Amazon Linux 2023 v4.9.10 running Docker",
   SOLUTION_STACK,
@@ -296,6 +316,9 @@ describe("frontendDeploy", () => {
     pushedMeanwhile = false,
     pushFails = false,
     manifest = APP_MANIFEST as object,
+    imageFailure = undefined as string | undefined,
+    /** Denies batch-get-image, from the start or only once a push was tried. */
+    imageReadDenied = false as boolean | "after-push",
     tags = {
       "dlpnext:branch": "whunter/feature",
       "dlpnext:backend-env": "dev",
@@ -310,6 +333,7 @@ describe("frontendDeploy", () => {
         }
       : undefined;
     let waitsLeft = launchingWaits;
+    let pushAttempted = false;
     const secretStrings: string[] = [];
     const parameters: Record<string, string> = {
       ...otherParameters,
@@ -356,6 +380,7 @@ describe("frontendDeploy", () => {
             loginInputs.push(input);
             return "Login Succeeded\n";
           case "push":
+            pushAttempted = true;
             if (pushFails) {
               throw new CommandError("docker", 1, "denied: not authorized");
             }
@@ -390,16 +415,31 @@ describe("frontendDeploy", () => {
               },
             ],
           });
-        case "ecr batch-get-image":
+        case "ecr batch-get-image": {
           expect(flagValue(args, "--repository-name")).toBe("dlpnext");
-          expect(flagValue(args, "--image-ids")).toBe(`imageTag=${commit}`);
-          if (!imageExists) {
+          if (
+            imageReadDenied === true ||
+            (imageReadDenied === "after-push" && pushAttempted)
+          ) {
+            throw new CommandError(
+              "aws",
+              254,
+              "An error occurred (AccessDeniedException) when calling the BatchGetImage operation",
+            );
+          }
+          const imageId = flagValue(args, "--image-ids");
+          const found = imageId.startsWith("imageDigest=")
+            ? MANIFESTS[imageId.slice("imageDigest=".length)]
+            : (expect(imageId).toBe(`imageTag=${commit}`),
+              imageExists ? manifest : undefined);
+          const failureCode = !found ? "ImageNotFound" : imageFailure;
+          if (failureCode) {
             return json({
               images: [],
               failures: [
                 {
                   imageId: { imageTag: commit },
-                  failureCode: "ImageNotFound",
+                  failureCode,
                   failureReason: "Requested image not found",
                 },
               ],
@@ -409,13 +449,14 @@ describe("frontendDeploy", () => {
             images: [
               {
                 imageId: { imageDigest: "sha256:b2dd", imageTag: commit },
-                imageManifest: JSON.stringify(manifest, null, 2),
-                imageManifestMediaType: (manifest as { mediaType: string })
+                imageManifest: JSON.stringify(found, null, 2),
+                imageManifestMediaType: (found as { mediaType: string })
                   .mediaType,
               },
             ],
             failures: [],
           });
+        }
         case "ecr get-login-password":
           return loginPassword;
         case "ssm get-parameter":
@@ -1023,40 +1064,10 @@ describe("frontendDeploy", () => {
       expect(imageCommands(run.commands)).toEqual([]);
     });
 
-    test("refuses before the prompt an index rather than one image's manifest", async () => {
-      const { run, io, questions } = setup({
-        imageExists: true,
-        manifest: IMAGE_INDEX,
-      });
-
-      await expect(
-        frontendDeploy(["--backend-env", "dev"], undefined, io),
-      ).rejects.toThrow(
-        unusableTag(/application\/vnd\.oci\.image\.index\.v1\+json/),
-      );
-      expect(questions).toEqual([]);
-      expect(writes(run.commands)).toEqual([]);
-    });
-
-    test("reuses an OCI image manifest as well as a Docker one", async () => {
+    test("reuses an index whose linux/amd64 entry is the app's image", async () => {
       const { run, io, output } = setup({
         imageExists: true,
-        manifest: {
-          schemaVersion: 2,
-          mediaType: "application/vnd.oci.image.manifest.v1+json",
-          config: {
-            mediaType: "application/vnd.oci.image.config.v1+json",
-            digest: "sha256:e881",
-            size: 8480,
-          },
-          layers: [
-            {
-              mediaType: "application/vnd.oci.image.layer.v1.tar+gzip",
-              digest: "sha256:916b",
-              size: 3870084,
-            },
-          ],
-        },
+        manifest: IMAGE_INDEX,
       });
 
       expect(
@@ -1065,6 +1076,103 @@ describe("frontendDeploy", () => {
       expect(imageCommands(run.commands)).toEqual([]);
       expect(output.join("\n")).toContain(`Reusing the image ${imageUri}.`);
     });
+
+    test.each([
+      [
+        "has no linux/amd64 image",
+        {
+          ...IMAGE_INDEX,
+          manifests: [
+            {
+              ...IMAGE_INDEX.manifests[0],
+              platform: { architecture: "arm64", os: "linux" },
+            },
+            IMAGE_INDEX.manifests[1],
+          ],
+        },
+        /no linux\/amd64 image/,
+      ],
+      [
+        "points its linux/amd64 entry at an attestation",
+        {
+          ...IMAGE_INDEX,
+          manifests: [
+            { ...IMAGE_INDEX.manifests[0], digest: "sha256:attestation" },
+          ],
+        },
+        /application\/vnd\.in-toto\+json/,
+      ],
+    ])(
+      "refuses before the prompt an index that %s",
+      async (_, manifest, why) => {
+        const { run, io, questions } = setup({ imageExists: true, manifest });
+
+        await expect(
+          frontendDeploy(["--backend-env", "dev"], undefined, io),
+        ).rejects.toThrow(unusableTag(why));
+        expect(questions).toEqual([]);
+        expect(writes(run.commands)).toEqual([]);
+      },
+    );
+
+    test("refuses, with the command to delete it, a tag whose manifest ECR won't return", async () => {
+      const { io } = setup({
+        imageExists: true,
+        imageFailure: "UnsupportedImageType",
+      });
+
+      await expect(
+        frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).rejects.toThrow(unusableTag(/UnsupportedImageType/));
+    });
+
+    test("the command to delete an unusable tag uses the deploy's profile", async () => {
+      const { io } = setup({
+        imageExists: true,
+        manifest: ATTESTATION_MANIFEST,
+      });
+
+      await expect(
+        frontendDeploy(
+          ["--backend-env", "dev", "--profile", "dlp"],
+          undefined,
+          io,
+        ),
+      ).rejects.toThrow(
+        `aws ecr batch-delete-image --region us-east-1 --profile dlp --repository-name dlpnext --image-ids imageTag=${commit}`,
+      );
+    });
+
+    test.each([
+      ["application/vnd.oci.image.layer.v1.tar+gzip"],
+      ["application/vnd.oci.image.layer.nondistributable.v1.tar+gzip"],
+      ["application/vnd.docker.image.rootfs.foreign.diff.tar.gzip"],
+    ])(
+      "reuses an OCI image manifest as well as a Docker one (layer: %s)",
+      async (layerType) => {
+        const { run, io, output } = setup({
+          imageExists: true,
+          manifest: {
+            schemaVersion: 2,
+            mediaType: "application/vnd.oci.image.manifest.v1+json",
+            config: {
+              mediaType: "application/vnd.oci.image.config.v1+json",
+              digest: "sha256:e881",
+              size: 8480,
+            },
+            layers: [
+              { mediaType: layerType, digest: "sha256:916b", size: 3870084 },
+            ],
+          },
+        });
+
+        expect(
+          await frontendDeploy(["--backend-env", "dev"], undefined, io),
+        ).toBe(0);
+        expect(imageCommands(run.commands)).toEqual([]);
+        expect(output.join("\n")).toContain(`Reusing the image ${imageUri}.`);
+      },
+    );
 
     test("refuses before the prompt, changing nothing, a git too old to bundle the app", async () => {
       const { run, io, questions } = setup({
@@ -1099,6 +1207,13 @@ describe("frontendDeploy", () => {
         frontendDeploy(["--backend-env", "dev"], undefined, io),
       ).rejects.toThrow("denied: not authorized");
       expect(output.join("\n")).not.toContain("pushed meanwhile");
+    });
+
+    test("fails with the push's error, not the tag check's, when the check can't read the tag", async () => {
+      const { io } = setup({ pushFails: true, imageReadDenied: "after-push" });
+      await expect(
+        frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).rejects.toThrow("denied: not authorized");
     });
 
     test("refuses a refused push's tag that holds an attestation, not the app's image, rather than deploy it", async () => {

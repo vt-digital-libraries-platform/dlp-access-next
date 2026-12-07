@@ -14,6 +14,8 @@ export interface FrontendImage {
   readonly commit: string;
   /** `<registry>/<repository>:<commit>`. */
   readonly uri: string;
+  /** The AWS profile the deploy runs with, for the commands it suggests. */
+  readonly profile?: string;
   /**
    * Whether the repository already has the tag, holding the app's image, so
    * the build is skipped.
@@ -31,12 +33,16 @@ const SHARED_STACK_HINT =
  * exists. Returns the image, and whether the repository already has it;
  * refuses a tag that holds something other than the app's image.
  */
-export function planImage(commit: string, run: CommandRunner): FrontendImage {
+export function planImage(
+  commit: string,
+  run: CommandRunner,
+  profile?: string,
+): FrontendImage {
   checkGit(run);
   checkDocker(run);
   const repositoryUri = findRepository(run);
-  const uri = `${repositoryUri}:${commit}`;
-  return { commit, uri, exists: checkTag(uri, commit, run) };
+  const image = { commit, uri: `${repositoryUri}:${commit}`, profile };
+  return { ...image, exists: checkTag(image, run) };
 }
 
 /** The oldest git whose `git archive` has `--add-file`, used for the bundle. */
@@ -99,21 +105,31 @@ function findRepository(run: CommandRunner): string {
   }
 }
 
-/**
- * Whether the repository has the tag, refusing one that doesn't hold an
- * image Beanstalk can pull: the tag is immutable, so it can't be replaced.
- */
-function checkTag(uri: string, tag: string, run: CommandRunner): boolean {
-  const manifest = findManifest(tag, run);
-  if (manifest === undefined) return false;
-  const problem = manifestProblem(manifest);
-  if (problem) {
-    throw new Error(
-      `The repository's tag for this commit, ${uri}, isn't an image Beanstalk can pull: ${problem}. ` +
+/** The refusal of a tag that holds something Beanstalk can't pull. */
+class UnusableTagError extends Error {
+  constructor(image: Omit<FrontendImage, "exists">, problem: string) {
+    const profile = image.profile ? ` --profile ${image.profile}` : "";
+    super(
+      `The repository's tag for this commit, ${image.uri}, isn't an image Beanstalk can pull: ${problem}. ` +
         "Its tags are immutable, so delete the tag and deploy again to build and push the image:\n" +
-        `  aws ecr batch-delete-image --region ${FRONTEND_REGION} --repository-name ${FRONTEND_REPOSITORY} --image-ids imageTag=${tag}`,
+        `  aws ecr batch-delete-image --region ${FRONTEND_REGION}${profile} --repository-name ${FRONTEND_REPOSITORY} --image-ids imageTag=${image.commit}`,
     );
   }
+}
+
+/**
+ * Whether the repository has the commit's tag, refusing with an
+ * `UnusableTagError` one that doesn't hold an image Beanstalk can pull: the
+ * tag is immutable, so it can't be replaced.
+ */
+function checkTag(
+  image: Omit<FrontendImage, "exists">,
+  run: CommandRunner,
+): boolean {
+  const found = findManifest(`imageTag=${image.commit}`, run);
+  if (found === undefined) return false;
+  const problem = typeof found === "string" ? found : imageProblem(found, run);
+  if (problem) throw new UnusableTagError(image, problem);
   return true;
 }
 
@@ -125,26 +141,38 @@ const MANIFEST_TYPES = [
   "application/vnd.oci.image.index.v1+json",
 ];
 
-/** The tag's manifest, as stored, or undefined if the repository has no such tag. */
+type Manifest = Record<string, unknown>;
+
+/**
+ * The manifest of the image `imageId` (`imageTag=...` or `imageDigest=...`)
+ * names, as stored; undefined if the repository has no such image; or why
+ * ECR won't return it, when it holds a kind of manifest none of
+ * MANIFEST_TYPES is.
+ */
 function findManifest(
-  tag: string,
+  imageId: string,
   run: CommandRunner,
-): Record<string, unknown> | undefined {
+): Manifest | string | undefined {
   const { images, failures } = awsJson(run, [
     "ecr",
     "batch-get-image",
     "--repository-name",
     FRONTEND_REPOSITORY,
     "--image-ids",
-    `imageTag=${tag}`,
+    imageId,
     "--accepted-media-types",
     ...MANIFEST_TYPES,
   ]);
   if (images.length > 0) return JSON.parse(images[0].imageManifest);
   const failure = failures[0];
   if (failure?.failureCode === "ImageNotFound") return undefined;
+  if (failure?.failureCode === "UnsupportedImageType") {
+    return `ECR won't return its manifest as an image's (UnsupportedImageType: ${failure.failureReason})`;
+  }
   throw new Error(
-    `Couldn't read the image tagged ${tag} in ${FRONTEND_REPOSITORY}: ${failure?.failureCode}: ${failure?.failureReason}`,
+    failure
+      ? `Couldn't read the image ${imageId} in ${FRONTEND_REPOSITORY}: ${failure.failureCode}: ${failure.failureReason}`
+      : `ECR returned neither the image ${imageId} in ${FRONTEND_REPOSITORY} nor why not.`,
   );
 }
 
@@ -154,24 +182,57 @@ const CONFIG_TYPES = [
   "application/vnd.oci.image.config.v1+json",
 ];
 
-/** The filesystem layers of an image, as opposed to e.g. an attestation's in-toto statement. */
+/**
+ * The filesystem layers of an image, foreign and nondistributable ones
+ * included, as opposed to e.g. an attestation's in-toto statement.
+ */
 const LAYER_TYPE =
-  /^application\/vnd\.(docker\.image\.rootfs\.diff|oci\.image\.layer\.v1)\.tar/;
+  /^application\/vnd\.(docker\.image\.rootfs\.(foreign\.)?diff|oci\.image\.layer\.(nondistributable\.)?v1)\.tar/;
 
 /**
- * Why the manifest isn't the app's image, or undefined if it is: a single
- * image manifest, as the build pushes, whose config is a container image's
- * and whose layers are filesystem layers. An index is refused rather than
- * searched for a linux/amd64 image, since the build never pushes one.
+ * Why the manifest isn't the app's image, or undefined if it is. The build
+ * pushes one image's manifest, but Docker's containerd image store may push
+ * an index: its linux/amd64 entry, which Docker on the instance pulls, is
+ * read and checked instead.
  */
-function manifestProblem(
-  manifest: Record<string, unknown>,
+function imageProblem(
+  manifest: Manifest,
+  run: CommandRunner,
 ): string | undefined {
+  const entries = manifest.manifests as IndexEntry[] | undefined;
+  if (!entries) return manifestProblem(manifest);
+  const entry = entries.find(
+    ({ platform }) =>
+      platform?.os === IMAGE_OS && platform.architecture === IMAGE_ARCHITECTURE,
+  );
+  if (!entry) {
+    return `it is an index with no ${IMAGE_PLATFORM} image`;
+  }
+  const found = findManifest(`imageDigest=${entry.digest}`, run);
+  if (found === undefined) {
+    return `its ${IMAGE_PLATFORM} entry, ${entry.digest}, isn't in the repository`;
+  }
+  const problem = typeof found === "string" ? found : manifestProblem(found);
+  return problem && `its ${IMAGE_PLATFORM} entry, ${entry.digest}: ${problem}`;
+}
+
+interface IndexEntry {
+  readonly digest: string;
+  readonly platform?: { readonly os?: string; readonly architecture?: string };
+}
+
+const [IMAGE_OS, IMAGE_ARCHITECTURE] = IMAGE_PLATFORM.split("/");
+
+/**
+ * Why a single manifest isn't an image's, or undefined if it is: its config
+ * is a container image's and its layers are filesystem layers.
+ */
+function manifestProblem(manifest: Manifest): string | undefined {
   const mediaType = manifest.mediaType as string | undefined;
   const config = manifest.config as { mediaType?: string } | undefined;
   const layers = (manifest.layers ?? []) as { mediaType?: string }[];
   if (!config) {
-    return `it is a ${mediaType ?? "manifest without a media type"}, not a single image's manifest, which the deploy pushes`;
+    return `its manifest (${mediaType ?? "no media type"}) isn't an image's`;
   }
   if (!CONFIG_TYPES.includes(config.mediaType ?? "")) {
     return `its config is ${config.mediaType}, not a container image's`;
@@ -230,14 +291,17 @@ export function ensureImage(
   } catch (error) {
     // Another deploy of the same commit may have pushed the tag since it
     // was checked, and the tag is immutable: its image is the same build.
-    if (
-      error instanceof CommandError &&
-      checkTag(image.uri, image.commit, run)
-    ) {
-      log(`${image.uri} was pushed meanwhile by another deploy; using it.`);
-      return;
+    // Unless the tag is unusable, a failure to check it is reported as the
+    // push's, which is the real one.
+    if (!(error instanceof CommandError)) throw error;
+    let exists: boolean;
+    try {
+      exists = checkTag(image, run);
+    } catch (checkError) {
+      throw checkError instanceof UnusableTagError ? checkError : error;
     }
-    throw error;
+    if (!exists) throw error;
+    log(`${image.uri} was pushed meanwhile by another deploy; using it.`);
   }
 }
 

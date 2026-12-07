@@ -70,7 +70,7 @@ export async function frontendDeploy(
   }
   // Only the commit is deployed, so local edits are left out.
   const commit = run("git", ["rev-parse", "--verify", "HEAD"]).trim();
-  const image = planImage(commit, run);
+  const image = planImage(commit, run, values.profile);
   checkExistingPlatform(plan, run);
   io.log(`About to deploy a frontend:\n\n${describeFrontendPlan(plan)}\n`);
   io.log(`App source: commit ${commit}`);
