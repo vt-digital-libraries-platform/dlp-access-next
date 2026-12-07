@@ -17,14 +17,16 @@ Data pages won't load until 06 wires in the app settings; the environment's heal
 
 **Status:** ready-for-agent
 
-- [ ] Preflight refuses, before any change, when Docker isn't running or the repository is missing
-- [ ] The image is built from HEAD's `git archive`, not the working tree, as linux/amd64
-- [ ] Tagged with the full SHA; an existing tag skips the build
-- [ ] The plan shows the image URI and built/reused
-- [ ] The bundle holds `Dockerrun.aws.json`, `.ebextensions/` and `.platform/nginx/`
-- [ ] New environments use the newest Docker AL2023 platform version
+- [x] Preflight refuses, before any change, when Docker isn't running or the repository is missing
+- [x] The image is built from HEAD's `git archive`, not the working tree, as linux/amd64
+- [x] Tagged with the full SHA; an existing tag skips the build
+- [x] The plan shows the image URI and built/reused
+- [x] The bundle holds `Dockerrun.aws.json`, `.ebextensions/` and `.platform/nginx/`
+- [x] New environments use the newest Docker AL2023 platform version
 - [ ] Health check path is `/api/health`; a new frontend reaches Ready/Green
 - [ ] HTTP redirects to HTTPS on a deployed frontend
-- [ ] A redeploy over a Node.js-platform environment is refused with destroy-and-redeploy guidance
-- [ ] Prebuild hook removed; bundle tests rewritten for the new bundle
-- [ ] `docs/deployment.md` describes the Docker flow and prerequisites
+- [x] A redeploy over a Node.js-platform environment is refused with destroy-and-redeploy guidance
+- [x] Prebuild hook removed; bundle tests rewritten for the new bundle
+- [x] `docs/deployment.md` describes the Docker flow and prerequisites
+
+Left for a human: the two unticked boxes need a real frontend on the Docker platform, which the agent couldn't create. The deploying credentials first need ECR permissions on `dlpnext` (`ecr:GetAuthorizationToken`, `ecr:DescribeImages` and the push actions; see `docs/deployment.md`), which the dev user lacks today. Then recreate the `local/eb-deploy` frontend from a branch with this tooling (`git switch -c local/eb-deploy whunter/feature/docker-deploy`, then from `infra/`: `npm run frontend:deploy -- --backend-env dev` to see the Node.js refusal, `npm run frontend:destroy -- --backend-env dev --branch local/eb-deploy`, and `npm run frontend:deploy -- --backend-env dev` again). Check it is Ready/Green on Docker, that `curl -sI http://local-eb-deploy.dlp-access-dev.dlp.cloud.lib.vt.edu/` answers 301 to `https://`, and that `/api/health` returns 200. Also check the instance's IMDS `HttpPutResponseHopLimit` is at least 2, or the container can't get the instance role's credentials with IMDSv1 disabled (it matters once data pages load, in 06).
