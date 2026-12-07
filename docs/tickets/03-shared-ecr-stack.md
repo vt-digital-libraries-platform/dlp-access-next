@@ -6,12 +6,12 @@ The repository is named `dlpnext` (after the Beanstalk application), has immutab
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With `-c shared=true` the app contains only `DlpAccessNext-Shared`
-- [ ] Without it, the app contains only the backend stacks, unchanged
-- [ ] Repository `dlpnext`: immutable tags, scan on push, `RETAIN`
-- [ ] Lifecycle rules: untagged expire after 1 day; newest 200 tagged kept
-- [ ] The deploy check and confirmation prompt handle the shared stack
-- [ ] Tests cover the synthesized stack and the shared/backend separation
-- [ ] `docs/deployment.md` has a "Shared stack (once per account)" section
+- [x] With `-c shared=true` the app contains only `DlpAccessNext-Shared`
+- [x] Without it, the app contains only the backend stacks, unchanged
+- [x] Repository `dlpnext`: immutable tags, scan on push, `RETAIN`
+- [x] Lifecycle rules: untagged expire after 1 day; newest 200 tagged kept
+- [x] The deploy check and confirmation prompt handle the shared stack
+- [x] Tests cover the synthesized stack and the shared/backend separation
+- [x] `docs/deployment.md` has a "Shared stack (once per account)" section
