@@ -88,7 +88,7 @@ export function deployFrontend(
 
   withWorkDir((workDir) => {
     const secretArn = writeSecret(plan, client, secretExists, workDir, run);
-    const label = ensureVersion(plan, image, workDir, run);
+    const { label } = ensureVersion(plan, image, workDir, run, log);
     log(`Creating ${plan.environmentName} from ${label}...`);
     createEnvironment(
       plan,
@@ -137,14 +137,12 @@ function redeploy(
   const environment = waitUntilReady(plan, existing, run, log);
   ensureImage(image, run, log);
   upsertRecord(plan, hostedZoneId, environment.CNAME, run);
-  const label = versionLabel(plan, image.commit);
-  const reuseVersion = versionExists(label, run);
-  log(
-    `Deploying ${reuseVersion ? "the existing version " : ""}${label} to ${plan.environmentName}...`,
+  const { label, reused } = withWorkDir((workDir) =>
+    ensureVersion(plan, image, workDir, run, log),
   );
-  if (!reuseVersion) {
-    withWorkDir((workDir) => createVersion(plan, image, label, workDir, run));
-  }
+  log(
+    `Deploying ${reused ? "the existing version " : ""}${label} to ${plan.environmentName}...`,
+  );
   // Only the version changes: an option setting passed here would take
   // precedence over .ebextensions and freeze that option.
   const { DateUpdated } = awsJson(run, [
@@ -278,6 +276,20 @@ function checkTags(
       `${plan.environmentName} uses backend env ${shown(BACKEND_ENV_TAG)}, not ${JSON.stringify(plan.backendEnv)}, ` +
         `and its Cognito client is on that backend's user pool.\n${recreate}`,
     );
+  }
+}
+
+/**
+ * Refuses, changing nothing, a branch whose frontend can't take the image,
+ * so the refusal comes before the prompt. `deployFrontend` checks again.
+ */
+export function checkExistingPlatform(
+  plan: FrontendPlan,
+  run: CommandRunner,
+): void {
+  const existing = describeEnvironment(plan, run);
+  if (existing) {
+    checkPlatform(plan, existing);
   }
 }
 
@@ -463,32 +475,53 @@ function writeSecret(
   }
 }
 
-/** Whether the application already has the version. */
-function versionExists(label: string, run: CommandRunner): boolean {
-  return (
-    awsJson(run, [
-      "elasticbeanstalk",
-      "describe-application-versions",
-      "--application-name",
-      FRONTEND_APPLICATION,
-      "--version-labels",
-      label,
-    ]).ApplicationVersions.length > 0
-  );
-}
+/**
+ * How a version's description starts when its bundle runs an image. Versions
+ * from before frontends ran a container have the same labels, but bundle the
+ * whole source for the Node.js platform.
+ */
+const IMAGE_VERSION_PREFIX = "Docker image ";
 
-/** Makes sure the application has the commit's version and returns its label. */
+/**
+ * Makes sure the application has the commit's version, which runs its image,
+ * and returns its label and whether it was already there. A version with the
+ * label from before frontends ran a container is deleted and recreated:
+ * nothing can be running it, since the label names this branch, whose
+ * environment is new or on Docker.
+ */
 function ensureVersion(
   plan: FrontendPlan,
   image: FrontendImage,
   workDir: string,
   run: CommandRunner,
-): string {
+  log: (text: string) => void,
+): { label: string; reused: boolean } {
   const label = versionLabel(plan, image.commit);
-  if (!versionExists(label, run)) {
-    createVersion(plan, image, label, workDir, run);
+  const [existing] = awsJson(run, [
+    "elasticbeanstalk",
+    "describe-application-versions",
+    "--application-name",
+    FRONTEND_APPLICATION,
+    "--version-labels",
+    label,
+  ]).ApplicationVersions as { Description?: string }[];
+  if (existing?.Description?.startsWith(IMAGE_VERSION_PREFIX)) {
+    return { label, reused: true };
   }
-  return label;
+  if (existing) {
+    log(`Replacing ${label}, a version from the Node.js platform...`);
+    run("aws", [
+      "elasticbeanstalk",
+      "delete-application-version",
+      "--application-name",
+      FRONTEND_APPLICATION,
+      "--version-label",
+      label,
+      "--delete-source-bundle",
+    ]);
+  }
+  createVersion(plan, image, label, workDir, run);
+  return { label, reused: false };
 }
 
 /**
@@ -560,7 +593,8 @@ function createVersion(
     "--version-label",
     label,
     "--description",
-    `commit ${image.commit} of ${plan.branch}`,
+    // At most 200 characters: the full branch name can be up to 256.
+    `${IMAGE_VERSION_PREFIX}${image.commit} of ${plan.branch}`.slice(0, 200),
     "--source-bundle",
     `S3Bucket=${bucket},S3Key=${key}`,
   ]);

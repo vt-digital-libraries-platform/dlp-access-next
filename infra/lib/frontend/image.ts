@@ -24,6 +24,7 @@ const SHARED_STACK_HINT =
  * exists. Returns the image, and whether the repository already has it.
  */
 export function planImage(commit: string, run: CommandRunner): FrontendImage {
+  checkGit(run);
   checkDocker(run);
   const repositoryUri = findRepository(run);
   return {
@@ -31,6 +32,25 @@ export function planImage(commit: string, run: CommandRunner): FrontendImage {
     uri: `${repositoryUri}:${commit}`,
     exists: tagExists(commit, run),
   };
+}
+
+/** The oldest git whose `git archive` has `--add-file`, used for the bundle. */
+const MIN_GIT = [2, 35];
+
+function checkGit(run: CommandRunner): void {
+  const output = run("git", ["--version"]).trim();
+  const [major, minor] = (/(\d+)\.(\d+)/.exec(output) ?? [])
+    .slice(1)
+    .map(Number);
+  if (
+    major === undefined ||
+    major < MIN_GIT[0] ||
+    (major === MIN_GIT[0] && minor < MIN_GIT[1])
+  ) {
+    throw new Error(
+      `frontend:deploy needs git ${MIN_GIT.join(".")} or later to bundle the app, but this is ${JSON.stringify(output)}: upgrade git and deploy again.`,
+    );
+  }
 }
 
 function checkDocker(run: CommandRunner): void {
@@ -124,7 +144,17 @@ export function ensureImage(
     input: run("aws", ["ecr", "get-login-password"]),
   });
   log(`Pushing ${image.uri}...`);
-  run("docker", ["push", image.uri], { stream: true });
+  try {
+    run("docker", ["push", image.uri], { stream: true });
+  } catch (error) {
+    // Another deploy of the same commit may have pushed the tag since it
+    // was checked, and the tag is immutable: its image is the same build.
+    if (error instanceof CommandError && tagExists(image.commit, run)) {
+      log(`${image.uri} was pushed meanwhile by another deploy; using it.`);
+      return;
+    }
+    throw error;
+  }
 }
 
 /**

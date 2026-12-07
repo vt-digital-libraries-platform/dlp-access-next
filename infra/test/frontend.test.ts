@@ -224,6 +224,7 @@ describe("frontendDeploy", () => {
     secretExists = false,
     secretDeleting = false,
     versionExists = false,
+    legacyVersion = false,
     environmentExists = false,
     environmentStatus = "Ready",
     launchingWaits = 0,
@@ -235,6 +236,8 @@ describe("frontendDeploy", () => {
     repositoryExists = true,
     imageExists = false,
     platform = SOLUTION_STACK,
+    gitVersion = "git version 2.54.0 (Apple Git-157)",
+    pushedMeanwhile = false,
     tags = {
       "dlpnext:branch": "whunter/feature",
       "dlpnext:backend-env": "dev",
@@ -270,6 +273,7 @@ describe("frontendDeploy", () => {
       if (command === "git branch --show-current") return `${branch}\n`;
       if (command === "git rev-parse --verify HEAD") return `${commit}\n`;
       if (command === "git status --porcelain") return status;
+      if (command === "git --version") return `${gitVersion}\n`;
       if (executable === "git" && args[0] === "archive") return "";
       if (executable === "tar") return "";
       if (executable === "docker") {
@@ -295,6 +299,9 @@ describe("frontendDeploy", () => {
             return "Login Succeeded\n";
           case "push":
             imageExists = true;
+            if (pushedMeanwhile) {
+              throw new CommandError("docker", 1, "");
+            }
             return "";
         }
       }
@@ -430,9 +437,19 @@ describe("frontendDeploy", () => {
         case "elasticbeanstalk describe-application-versions":
           return json({
             ApplicationVersions: versionExists
-              ? [{ VersionLabel: flagValue(args, "--version-labels") }]
+              ? [
+                  {
+                    VersionLabel: flagValue(args, "--version-labels"),
+                    Description: legacyVersion
+                      ? `commit ${commit} of whunter/feature`
+                      : `Docker image ${commit} of whunter/feature`,
+                  },
+                ]
               : [],
           });
+        case "elasticbeanstalk delete-application-version":
+          versionExists = false;
+          return "";
         case "elasticbeanstalk list-available-solution-stacks":
           return json({ SolutionStacks: AVAILABLE_STACKS });
         case "elasticbeanstalk create-storage-location":
@@ -900,6 +917,32 @@ describe("frontendDeploy", () => {
       }
     });
 
+    test("refuses before the prompt, changing nothing, a git too old to bundle the app", async () => {
+      const { run, io, questions } = setup({
+        gitVersion: "git version 2.34.1",
+      });
+
+      await expect(
+        frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).rejects.toThrow(
+        /needs git 2\.35 or later .* "git version 2\.34\.1": upgrade git/,
+      );
+      expect(questions).toEqual([]);
+      expect(writes(run.commands)).toEqual([]);
+    });
+
+    test("uses the image another deploy pushed with the same tag meanwhile", async () => {
+      const { io, output } = setup({ pushedMeanwhile: true });
+
+      expect(
+        await frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).toBe(0);
+
+      expect(output.join("\n")).toContain(
+        `${imageUri} was pushed meanwhile by another deploy; using it.`,
+      );
+    });
+
     test.each([
       [false, "built from the commit and pushed"],
       [true, "already in the repository: reused, not rebuilt"],
@@ -928,8 +971,8 @@ describe("frontendDeploy", () => {
     });
   });
 
-  test("refuses, changing nothing, to redeploy a frontend on the Node.js platform, with destroy-and-redeploy guidance", async () => {
-    const { run, io } = setup({
+  test("refuses before the prompt, changing nothing, to redeploy a frontend on the Node.js platform, with destroy-and-redeploy guidance", async () => {
+    const { run, io, questions } = setup({
       appExists: true,
       environmentExists: true,
       platform: "64bit Amazon Linux 2023 v6.12.3 running Node.js 24",
@@ -948,8 +991,45 @@ describe("frontendDeploy", () => {
         "s",
       ),
     );
+    expect(questions).toEqual([]);
     expect(writes(run.commands)).toEqual([]);
     expect(imageCommands(run.commands)).toEqual([]);
+  });
+
+  test("replaces a version with the commit's label left from the Node.js platform, rather than reuse its source bundle", async () => {
+    const { run, io, output } = setup({
+      appExists: true,
+      environmentExists: true,
+      versionExists: true,
+      legacyVersion: true,
+    });
+
+    expect(await frontendDeploy(["--backend-env", "dev"], undefined, io)).toBe(
+      0,
+    );
+
+    expect(writesAfterRecord(run.commands).map(({ args }) => args[1])).toEqual([
+      "delete-application-version",
+      "create-storage-location",
+      "cp",
+      "create-application-version",
+      "update-environment",
+    ]);
+    expect(run.commands).toContainEqual({
+      executable: "aws",
+      args: [
+        "elasticbeanstalk",
+        "delete-application-version",
+        "--application-name",
+        "dlpnext",
+        "--version-label",
+        "whunter-feature-0123456",
+        "--delete-source-bundle",
+      ],
+    });
+    expect(output.join("\n")).toMatch(
+      /Replacing whunter-feature-0123456, a version from the Node\.js platform/,
+    );
   });
 
   describe("a first deploy", () => {
@@ -1459,7 +1539,7 @@ describe("frontendDeploy", () => {
             "--version-label",
             "whunter-feature-0123456",
             "--description",
-            `commit ${commit} of whunter/feature`,
+            `Docker image ${commit} of whunter/feature`,
             "--source-bundle",
             `S3Bucket=${bucket},S3Key=dlpnext/whunter-feature-0123456.zip`,
           ],

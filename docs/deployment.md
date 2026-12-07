@@ -134,7 +134,7 @@ npm run frontend:destroy -- --backend-env <env> --branch <branch>
 npm run frontend:deploy -- --backend-env <env>
 ```
 
-The URL stays the same. The new frontend gets a new Cognito app client, so its client ID changes; update anything that uses the old one, such as a local `.env`.
+The URL stays the same. The new frontend gets a new Cognito app client, so its client ID changes; update anything that uses the old one, such as a local `.env`. If the `dlpnext` application still has the Node.js version for the same commit (same label), the deploy deletes it and builds the Docker version in its place.
 
 ### New backend and new frontend together
 
