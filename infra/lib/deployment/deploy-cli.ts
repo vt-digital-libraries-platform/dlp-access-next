@@ -1,4 +1,5 @@
 import { DeployPlan } from "../app";
+import { FRONTEND_REPOSITORY } from "../config/web";
 
 /**
  * Collects the `-c key=value` and `--context key=value` (or
@@ -104,7 +105,7 @@ export function describePlan(plan: DeployPlan): string {
       ["Region", plan.region],
       [
         "Repository",
-        `${plan.repositoryName} (every frontend's images; kept if the stack is deleted)`,
+        `${FRONTEND_REPOSITORY} (every frontend's images; kept if the stack is deleted)`,
       ],
       ["Stacks", plan.stackName],
     ]);
@@ -125,10 +126,7 @@ export function describePlan(plan: DeployPlan): string {
     ["User pool", plan.userPoolId],
     ["Identity provider", identityProvider],
     ["Data on destroy", String(config.removalPolicy).toLowerCase()],
-    [
-      "Stacks",
-      [plan.dataStackName, plan.apiStackName, plan.authStackName].join(", "),
-    ],
+    ["Stacks", plan.stackNames.join(", ")],
   ];
   return formatRows(rows);
 }

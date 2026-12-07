@@ -62,12 +62,8 @@ export function lookupDeployedState(
     return { callerAccount, stacks: {}, existingTables: [], errors };
   }
 
-  const stackNames =
-    plan.kind === "shared"
-      ? [plan.stackName]
-      : [plan.dataStackName, plan.apiStackName, plan.authStackName];
   const stacks: Record<string, StackState | undefined> = {};
-  for (const name of stackNames) {
+  for (const name of plan.stackNames) {
     stacks[name] = find(`stack ${name}`, () => {
       const [stack] = aws([
         "cloudformation",

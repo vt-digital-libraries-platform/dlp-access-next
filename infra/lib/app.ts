@@ -4,7 +4,7 @@ import { AuthStack } from "./stacks/auth-stack";
 import { DataStack } from "./stacks/data-stack";
 import { SharedStack } from "./stacks/shared-stack";
 import { EnvironmentConfig, resolveEnvironment } from "./config/environments";
-import { FRONTEND_REGION, FRONTEND_REPOSITORY } from "./config/web";
+import { FRONTEND_REGION } from "./config/web";
 
 export interface AppOptions {
   /**
@@ -39,6 +39,10 @@ export interface AppOptions {
 export interface AppPlan {
   readonly kind: "backend";
   readonly config: EnvironmentConfig;
+  /** The environment's region, where its stacks go. */
+  readonly region: string;
+  /** The Data, Api and Auth stacks, in deploy order. */
+  readonly stackNames: readonly string[];
   readonly awsAccountId: string;
   readonly production: boolean;
   readonly userPoolId: string;
@@ -54,7 +58,8 @@ export interface SharedPlan {
   readonly awsAccountId: string;
   readonly region: string;
   readonly stackName: string;
-  readonly repositoryName: string;
+  /** Just the shared stack. */
+  readonly stackNames: readonly string[];
 }
 
 /** What one `npm run deploy` deploys: a backend or the shared stack. */
@@ -78,6 +83,7 @@ const BACKEND_OPTIONS = [
   ["identityProvider", "identity-provider"],
   ["production", "production"],
 ] as const;
+
 // Frontends deploy with `npm run frontend:deploy`, not the CDK app.
 const FRONTEND_OPTIONS = [
   ["frontendBranch", "frontend-branch"],
@@ -136,30 +142,41 @@ export function planDeploy(options: AppOptions): DeployPlan {
 /** Validates the options for the account's shared stack. */
 export function planShared(options: AppOptions): SharedPlan {
   refuseFrontendOptions(options);
-  for (const [field, option] of BACKEND_OPTIONS) {
-    if (options[field] !== undefined) {
-      throw new Error(
-        `-c ${option} is for a backend: -c shared=true deploys only the account's shared stack. ` +
-          "Deploy the shared stack and a backend separately",
-      );
-    }
-  }
+  refuseOptions(
+    options,
+    BACKEND_OPTIONS,
+    (option) =>
+      `-c ${option} is for a backend: -c shared=true deploys only the account's shared stack. ` +
+      "Deploy the shared stack and a backend separately",
+  );
   return {
     kind: "shared",
     awsAccountId: checkedAccount(options.awsAccountId),
     region: FRONTEND_REGION,
     stackName: SHARED_STACK_NAME,
-    repositoryName: FRONTEND_REPOSITORY,
+    stackNames: [SHARED_STACK_NAME],
   };
 }
 
 function refuseFrontendOptions(options: AppOptions): void {
-  for (const [field, option] of FRONTEND_OPTIONS) {
+  refuseOptions(
+    options,
+    FRONTEND_OPTIONS,
+    (option) =>
+      `-c ${option} is no longer supported: the CDK app deploys only backends. ` +
+      "Deploy a frontend with npm run frontend:deploy -- --backend-env <env> --branch <branch>",
+  );
+}
+
+/** Throws `message(option)` for the first of `fields` that is set. */
+function refuseOptions(
+  options: AppOptions,
+  fields: readonly (readonly [keyof AppOptions, string])[],
+  message: (option: string) => string,
+): void {
+  for (const [field, option] of fields) {
     if (options[field] !== undefined) {
-      throw new Error(
-        `-c ${option} is no longer supported: the CDK app deploys only backends. ` +
-          "Deploy a frontend with npm run frontend:deploy -- --backend-env <env> --branch <branch>",
-      );
+      throw new Error(message(option));
     }
   }
 }
@@ -181,7 +198,9 @@ function checkedAccount(awsAccountId: string | undefined): string {
 /** Validates the options and names the environment's Data, Api and Auth stacks. */
 export function planApp(options: AppOptions): AppPlan {
   if (options.shared) {
-    throw new Error("-c shared=true plans the shared stack, not a backend");
+    throw new Error(
+      "-c shared=true deploys the shared stack, not a backend: plan it with planShared, or drop -c shared=true",
+    );
   }
   refuseFrontendOptions(options);
   const production = options.production ?? false;
@@ -212,16 +231,21 @@ export function planApp(options: AppOptions): AppPlan {
     );
   }
   const prefix = `DlpAccessNext-${config.name}`;
+  const dataStackName = `${prefix}-Data`;
+  const apiStackName = `${prefix}-Api`;
+  const authStackName = `${prefix}-Auth`;
   return {
     kind: "backend",
     config,
+    region: config.region,
+    stackNames: [dataStackName, apiStackName, authStackName],
     awsAccountId,
     production,
     userPoolId: options.userPoolId,
     identityProvider: options.identityProvider,
-    dataStackName: `${prefix}-Data`,
-    apiStackName: `${prefix}-Api`,
-    authStackName: `${prefix}-Auth`,
+    dataStackName,
+    apiStackName,
+    authStackName,
   };
 }
 

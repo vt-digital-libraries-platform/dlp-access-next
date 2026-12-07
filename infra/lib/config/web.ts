@@ -164,8 +164,10 @@ export const FRONTEND_REPOSITORY = FRONTEND_APPLICATION;
 
 /**
  * Application versions the Beanstalk application keeps before the oldest are
- * deleted. The repository keeps as many tagged images, so every kept version's
- * image is still there.
+ * deleted. The repository keeps as many tagged images, the newest by push.
+ * Beanstalk never deletes a version an environment is running, but ECR may
+ * expire its image once 200 newer ones are pushed, so a frontend left on an
+ * old version for that long needs a redeploy before it can replace instances.
  */
 export const MAX_APPLICATION_VERSIONS = 200;
 

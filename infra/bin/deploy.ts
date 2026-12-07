@@ -55,7 +55,7 @@ async function main(): Promise<number> {
   if (check) {
     // The same credentials as cdk deploy, which gets every argument.
     const run = spawnRunner({
-      region: plan.kind === "shared" ? plan.region : plan.config.region,
+      region: plan.region,
       profile: profileFromArgs(args),
     });
     const { stacks, warnings } = checkDeploy(
