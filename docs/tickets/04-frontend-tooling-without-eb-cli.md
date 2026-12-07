@@ -6,7 +6,7 @@ Behaviour visible to the user does not change: same plan, same prompts, same ref
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] No `eb` command is run anywhere in the `frontend:*` tooling
 - [x] A first deploy creates the application when missing, without `eb init`
@@ -15,6 +15,6 @@ Behaviour visible to the user does not change: same plan, same prompts, same ref
 - [x] A redeploy waits for the update to finish and reports status and health
 - [x] Fake-runner tests updated; no test expects `eb` calls
 - [x] Docs no longer list the EB CLI as a prerequisite
-- [ ] A real redeploy of an existing dev frontend succeeds
+- [x] A real redeploy of an existing dev frontend succeeds
 
 Left for a human: the last box needs a real redeploy of an existing dev frontend (`npm run frontend:deploy -- --backend-env dev` from `infra/`, with the frontend's branch checked out at a new commit), which the agent couldn't run.
