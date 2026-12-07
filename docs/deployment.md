@@ -12,7 +12,7 @@ How to create, update and destroy backends (the CDK app in `infra/`) and fronten
 
 ## Before you start
 
-Run every command from `infra/` with credentials for the target account. `production` lives in a separate account from the others.
+Run every command from `infra/` with credentials for the target account. `production` lives in a separate account from the others. The commands need only `node`, `git` and the AWS CLI; the EB CLI isn't used.
 
 Placeholders used below:
 
@@ -119,7 +119,7 @@ Notes:
 
 ### Update a frontend
 
-Run the same command. When the branch's frontend exists, `frontend:deploy` only ships HEAD to it. It refuses if the frontend was created for another branch name with the same slug, or for another backend, or if its environment lacks the branch and backend tags (it was made some other way). Settings made at creation (certificate, instance size, environment variables) aren't changed; change them with `eb setenv` / `eb config`, or destroy and redeploy the frontend.
+Run the same command. When the branch's frontend exists, `frontend:deploy` only ships HEAD to it. It refuses if the frontend was created for another branch name with the same slug, or for another backend, or if its environment lacks the branch and backend tags (it was made some other way). It builds the commit's application version if the `dlpnext` application doesn't have it yet (a commit deployed before reuses its version), updates the environment to it, and waits for the update to finish. Settings made at creation (certificate, instance size, environment variables) aren't changed; change them with `aws elasticbeanstalk update-environment --option-settings`, or destroy and redeploy the frontend.
 
 ### New backend and new frontend together
 

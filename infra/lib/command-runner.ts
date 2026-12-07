@@ -2,7 +2,7 @@ import { spawnSync } from "child_process";
 import { REPO_ROOT } from "./paths";
 
 /** The command-line tools the deploy tooling drives. */
-export type Executable = "aws" | "eb" | "git";
+export type Executable = "aws" | "git";
 
 /** One command as the caller issued it, before the runner adds region, profile or output flags. */
 export interface Command {
@@ -40,27 +40,26 @@ export function awsJson(run: CommandRunner, args: readonly string[]): any {
 }
 
 export interface RunnerOptions {
-  /** Passed to every `aws` and `eb` command. */
+  /** Passed to every `aws` command. */
   readonly region: string;
-  /** Passed to every `aws` and `eb` command, when set. */
+  /** Passed to every `aws` command, when set. */
   readonly profile?: string;
 }
 
 /**
- * The real runner. `aws` and `eb` get the region and profile, and `aws`
- * prints JSON. `git` and `eb` run at the root of the repo, where the app and
- * its `.elasticbeanstalk` project config live; `aws` runs in the current
- * directory.
+ * The real runner. `aws` gets the region and profile, and prints JSON. `git`
+ * runs at the root of the repo, where the app lives; `aws` runs in the
+ * current directory.
  */
 export function spawnRunner({ region, profile }: RunnerOptions): CommandRunner {
-  const regionAndProfile = [
-    "--region",
-    region,
-    ...(profile ? ["--profile", profile] : []),
-  ];
   const extraArgs: Record<Executable, string[]> = {
-    aws: [...regionAndProfile, "--output", "json"],
-    eb: regionAndProfile,
+    aws: [
+      "--region",
+      region,
+      ...(profile ? ["--profile", profile] : []),
+      "--output",
+      "json",
+    ],
     git: [],
   };
   return (executable, args) => {

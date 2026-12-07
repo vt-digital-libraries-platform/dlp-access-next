@@ -44,7 +44,7 @@ function archivedPaths(extraPaths: string[] = []): string[] {
 }
 
 describe("source bundle", () => {
-  test("the EB CLI uses git archive: there is no .ebignore", () => {
+  test("the bundle is git archive: there is no .ebignore", () => {
     expect(fs.existsSync(path.join(repo, ".ebignore"))).toBe(false);
   });
 

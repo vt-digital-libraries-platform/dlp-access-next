@@ -10,6 +10,13 @@ export const BACKEND_ENV_TAG = "dlpnext:backend-env";
 /** Times an `aws elasticbeanstalk wait` (about 7 minutes each) is tried. */
 const MAX_WAITS = 4;
 
+/** Where to look when the environment doesn't do what was asked. */
+export function eventsHint(
+  names: Pick<FrontendNames, "environmentName">,
+): string {
+  return `Check its events with: aws elasticbeanstalk describe-events --environment-name ${names.environmentName}`;
+}
+
 /** The fields of a Beanstalk environment the tooling reads. */
 export interface Environment {
   readonly EnvironmentArn: string;
@@ -123,7 +130,7 @@ export function waitForEnvironment(
       if (status !== waiter.pendingStatus || attempt === MAX_WAITS) {
         throw new Error(
           `${plan.environmentName} did not ${waiter.goal} (status ${status}): ${error.message}` +
-            `\nCheck its events with: eb events ${plan.environmentName}`,
+            `\n${eventsHint(plan)}`,
         );
       }
     }

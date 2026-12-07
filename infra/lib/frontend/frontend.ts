@@ -136,27 +136,16 @@ export function planFrontend(options: FrontendOptions): FrontendPlan {
 }
 
 /**
- * Writes the local EB CLI project config, `.elasticbeanstalk/config.yml`
- * (gitignored), that `eb deploy` needs, creating the application if it is
- * missing.
- */
-export function initEbProject(solutionStack: string, run: CommandRunner): void {
-  run("eb", ["init", FRONTEND_APPLICATION, "--platform", solutionStack]);
-}
-
-/**
- * Makes sure the shared Beanstalk application and the local EB CLI project
- * config (`.elasticbeanstalk/config.yml`, gitignored) exist. `eb init` creates
- * the application when it is missing. The version lifecycle policy runs as
- * one backend's service role, so it is set to `serviceRoleArn`, the plan's
- * backend's role, when it is missing (a new application, or one whose first
- * run failed after `eb init`) or when its role's backend is gone, e.g. a
- * destroyed feature backend. A role whose backend still exists is kept, so
- * frontends on different backends don't take the policy from each other.
+ * Makes sure the shared Beanstalk application exists, creating it when it is
+ * missing. The version lifecycle policy runs as one backend's service role,
+ * so it is set to `serviceRoleArn`, the plan's backend's role, when it is
+ * missing (a new application, or one whose first run failed after creating
+ * it) or when its role's backend is gone, e.g. a destroyed feature backend. A
+ * role whose backend still exists is kept, so frontends on different backends
+ * don't take the policy from each other.
  */
 export function ensureApplication(
   serviceRoleArn: string,
-  solutionStack: string,
   run: CommandRunner,
 ): void {
   const [application] = awsJson(run, [
@@ -174,7 +163,14 @@ export function ensureApplication(
   const setPolicy =
     current === undefined ||
     (current !== serviceRoleArn && !serviceRoleInUse(current, run));
-  initEbProject(solutionStack, run);
+  if (!application) {
+    run("aws", [
+      "elasticbeanstalk",
+      "create-application",
+      "--application-name",
+      FRONTEND_APPLICATION,
+    ]);
+  }
   if (setPolicy) {
     run("aws", [
       "elasticbeanstalk",

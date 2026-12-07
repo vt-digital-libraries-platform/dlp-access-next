@@ -202,7 +202,7 @@ describe("frontendDeploy", () => {
     args[args.indexOf(name) + 1];
 
   /**
-   * Fakes the AWS, EB and git state, and changes it as commands create
+   * Fakes the AWS and git state, and changes it as commands create
    * things. `appExists` says whether dlpnext exists yet, and `hasPolicy`
    * whether it has its version lifecycle policy.
    */
@@ -224,6 +224,7 @@ describe("frontendDeploy", () => {
     launchingWaits = 0,
     health = "Green",
     previouslyTerminated = false,
+    updateFails = false,
     tags = {
       "dlpnext:branch": "whunter/feature",
       "dlpnext:backend-env": "dev",
@@ -256,17 +257,6 @@ describe("frontendDeploy", () => {
       if (command === "git rev-parse --verify HEAD") return `${commit}\n`;
       if (command === "git status --porcelain") return status;
       if (executable === "git" && args[0] === "archive") return "";
-      if (executable === "eb" && args[0] === "init") return "";
-      if (executable === "eb" && args[0] === "deploy") {
-        environment = {
-          ...environment!,
-          VersionLabel: flagValue(
-            args,
-            args.includes("--version") ? "--version" : "--label",
-          ),
-        };
-        return "";
-      }
       if (executable !== "aws") {
         throw new Error(`unexpected command: ${command}`);
       }
@@ -310,6 +300,10 @@ describe("frontendDeploy", () => {
                 ]
               : [],
           });
+        case "elasticbeanstalk create-application":
+          appExists = true;
+          hasPolicy = false;
+          return "{}";
         case "elasticbeanstalk update-application-resource-lifecycle":
           return "{}";
         case "cognito-idp list-user-pool-clients":
@@ -402,6 +396,16 @@ describe("frontendDeploy", () => {
         case "elasticbeanstalk create-environment":
           environment = { Status: "Launching", Health: "Grey" };
           return "{}";
+        case "elasticbeanstalk update-environment":
+          environment = {
+            ...environment!,
+            Status: "Updating",
+            Health: "Grey",
+            ...(updateFails
+              ? {}
+              : { VersionLabel: flagValue(args, "--version-label") }),
+          };
+          return "{}";
         case "elasticbeanstalk wait":
           // A terminated namesake isn't Ready, so the waiter can't succeed
           // unless it leaves deleted environments out.
@@ -420,7 +424,7 @@ describe("frontendDeploy", () => {
               "Waiter EnvironmentExists failed: Max attempts exceeded",
             );
           }
-          environment = { Status: "Ready", Health: health };
+          environment = { ...environment, Status: "Ready", Health: health };
           return "";
         case "route53 list-hosted-zones-by-name":
           return json({
@@ -469,19 +473,41 @@ describe("frontendDeploy", () => {
   const writes = (commands: Command[]) =>
     commands.filter(
       ({ executable, args }) =>
-        executable === "eb" ||
-        (executable === "aws" &&
-          (args[0] === "s3" ||
-            /^(create|update|delete|put|change)-/.test(args[1] ?? ""))),
+        executable === "aws" &&
+        (args[0] === "s3" ||
+          /^(create|update|delete|put|change)-/.test(args[1] ?? "")),
     );
 
   /** The commands that set up the shared application. */
   const applicationSetup = (commands: Command[]) =>
-    commands.filter(
-      ({ executable, args }) =>
-        executable === "eb" ||
-        args[1] === "update-application-resource-lifecycle",
+    commands.filter(({ args }) =>
+      /^(create-application|update-application-resource-lifecycle)$/.test(
+        args[1] ?? "",
+      ),
     );
+
+  /** The writes after the DNS record, which a redeploy upserts first. */
+  const writesAfterRecord = (commands: Command[]) => {
+    const all = writes(commands);
+    expect(all[0].args[1]).toBe("change-resource-record-sets");
+    return all.slice(1);
+  };
+
+  test("never runs the EB CLI: only aws and git", async () => {
+    for (const options of [{}, { appExists: true, environmentExists: true }]) {
+      const { run, io } = setup(options);
+
+      expect(
+        await frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).toBe(0);
+
+      expect(
+        run.commands.filter(
+          ({ executable }) => executable !== "aws" && executable !== "git",
+        ),
+      ).toEqual([]);
+    }
+  });
 
   test("creates the dlpnext application with the lifecycle policy when it is new", async () => {
     const { run, io, runnerOptions } = setup();
@@ -497,8 +523,13 @@ describe("frontendDeploy", () => {
     expect(runnerOptions).toEqual([{ region: "us-east-1", profile: "dlp" }]);
     expect(applicationSetup(run.commands)).toEqual([
       {
-        executable: "eb",
-        args: ["init", "dlpnext", "--platform", SOLUTION_STACK],
+        executable: "aws",
+        args: [
+          "elasticbeanstalk",
+          "create-application",
+          "--application-name",
+          "dlpnext",
+        ],
       },
       {
         executable: "aws",
@@ -525,19 +556,14 @@ describe("frontendDeploy", () => {
     });
   });
 
-  test("an existing application only gets eb init, with no lifecycle change", async () => {
+  test("an existing application is left alone, with no lifecycle change", async () => {
     const { run, io } = setup({ appExists: true });
 
     expect(await frontendDeploy(["--backend-env", "dev"], undefined, io)).toBe(
       0,
     );
 
-    expect(applicationSetup(run.commands)).toEqual([
-      {
-        executable: "eb",
-        args: ["init", "dlpnext", "--platform", SOLUTION_STACK],
-      },
-    ]);
+    expect(applicationSetup(run.commands)).toEqual([]);
   });
 
   test("an existing application without the lifecycle policy gets it, e.g. after a failed first run", async () => {
@@ -547,9 +573,9 @@ describe("frontendDeploy", () => {
       0,
     );
 
-    expect(
-      applicationSetup(run.commands).map(({ args }) => args[1] ?? args[0]),
-    ).toEqual(["dlpnext", "update-application-resource-lifecycle"]);
+    expect(applicationSetup(run.commands).map(({ args }) => args[1])).toEqual([
+      "update-application-resource-lifecycle",
+    ]);
   });
 
   describe("an existing lifecycle policy on another role", () => {
@@ -1012,15 +1038,6 @@ describe("frontendDeploy", () => {
 
       await frontendDeploy(["--backend-env", "dev"], undefined, io);
 
-      // Only eb init, which sets no option, runs through the EB CLI.
-      expect(
-        run.commands.filter(({ executable }) => executable === "eb"),
-      ).toEqual([
-        {
-          executable: "eb",
-          args: ["init", "dlpnext", "--platform", SOLUTION_STACK],
-        },
-      ]);
       expect(
         run.commands.filter(({ args }) =>
           /^(update-environment|update-configuration-template|create-configuration-template)$/.test(
@@ -1111,7 +1128,7 @@ describe("frontendDeploy", () => {
   });
 
   describe("a later deploy", () => {
-    test("checks the tags, upserts the DNS record, then runs eb deploy of HEAD with the version label", async () => {
+    test("checks the tags, upserts the DNS record, then builds the commit's version and updates the environment to it", async () => {
       // No lifecycle policy: a redeploy still leaves the application alone.
       const { run, io, output } = setup({
         appExists: true,
@@ -1136,35 +1153,119 @@ describe("frontendDeploy", () => {
           ],
         },
       ]);
-      expect(writes(run.commands)).toEqual([
+      expect(run.commands).toContainEqual({
+        executable: "git",
+        args: [
+          "archive",
+          "--format=zip",
+          expect.stringMatching(/^--output=.*whunter-feature-0123456\.zip$/),
+          commit,
+        ],
+      });
+      expect(writesAfterRecord(run.commands)).toEqual([
+        {
+          executable: "aws",
+          args: ["elasticbeanstalk", "create-storage-location"],
+        },
         {
           executable: "aws",
           args: [
-            "route53",
-            "change-resource-record-sets",
-            "--hosted-zone-id",
-            "Z0123456789",
-            "--change-batch",
-            expect.any(String),
+            "s3",
+            "cp",
+            expect.stringMatching(/whunter-feature-0123456\.zip$/),
+            `s3://${bucket}/dlpnext/whunter-feature-0123456.zip`,
           ],
         },
         {
-          executable: "eb",
-          args: ["init", "dlpnext", "--platform", SOLUTION_STACK],
+          executable: "aws",
+          args: [
+            "elasticbeanstalk",
+            "create-application-version",
+            "--application-name",
+            "dlpnext",
+            "--version-label",
+            "whunter-feature-0123456",
+            "--description",
+            `commit ${commit} of whunter/feature`,
+            "--source-bundle",
+            `S3Bucket=${bucket},S3Key=dlpnext/whunter-feature-0123456.zip`,
+          ],
         },
         {
-          executable: "eb",
+          executable: "aws",
           args: [
-            "deploy",
+            "elasticbeanstalk",
+            "update-environment",
+            "--application-name",
+            "dlpnext",
+            "--environment-name",
             "dlpnext-whunter-feature",
-            "--label",
+            "--version-label",
             "whunter-feature-0123456",
           ],
         },
       ]);
       expect(output.join("\n")).toMatch(
-        /dlpnext-whunter-feature is running whunter-feature-0123456/,
+        /dlpnext-whunter-feature is running whunter-feature-0123456 \(Ready, health Green\)/,
       );
+    });
+
+    test("waits for the update to finish before reporting status and health", async () => {
+      const { run, io, output } = setup({
+        appExists: true,
+        environmentExists: true,
+        health: "Yellow",
+      });
+
+      expect(
+        await frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).toBe(0);
+
+      const steps = run.commands.map(({ args }) => args[1]);
+      const update = steps.indexOf("update-environment");
+      expect(update).toBeGreaterThan(-1);
+      expect(run.commands[update + 1]).toEqual({
+        executable: "aws",
+        args: [
+          "elasticbeanstalk",
+          "wait",
+          "environment-updated",
+          "--application-name",
+          "dlpnext",
+          "--environment-names",
+          "dlpnext-whunter-feature",
+          "--no-include-deleted",
+        ],
+      });
+      expect(output.at(-1)).toMatch(
+        /dlpnext-whunter-feature is running whunter-feature-0123456 \(Ready, health Yellow\)/,
+      );
+    });
+
+    test("fails when the update doesn't leave the environment on the new version, e.g. rolled back", async () => {
+      const { io } = setup({
+        appExists: true,
+        environmentExists: true,
+        updateFails: true,
+      });
+
+      await expect(
+        frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).rejects.toThrow(
+        /dlpnext-whunter-feature is running whunter-feature-fedcba9, not whunter-feature-0123456.*describe-events --environment-name dlpnext-whunter-feature/s,
+      );
+    });
+
+    test("changes no option setting: the update only names the version", async () => {
+      const { run, io } = setup({ appExists: true, environmentExists: true });
+
+      await frontendDeploy(["--backend-env", "dev"], undefined, io);
+
+      const updates = run.commands.filter(
+        ({ args }) => args[1] === "update-environment",
+      );
+      expect(updates).toHaveLength(1);
+      expect(updates[0].args).not.toContain("--option-settings");
     });
 
     test.each(["Launching", "Updating"])(
@@ -1181,18 +1282,17 @@ describe("frontendDeploy", () => {
         ).toBe(0);
 
         const steps = run.commands
-          .map(({ executable, args }) =>
-            executable === "eb" ? `eb ${args[0]}` : `${args[0]} ${args[1]}`,
-          )
+          .map(({ args }) => `${args[0]} ${args[1]}`)
           .filter((step) =>
-            /^(eb deploy|elasticbeanstalk wait|route53 change-resource-record-sets)$/.test(
+            /^(elasticbeanstalk (wait|update-environment)|route53 change-resource-record-sets)$/.test(
               step,
             ),
           );
         expect(steps).toEqual([
           "elasticbeanstalk wait",
           "route53 change-resource-record-sets",
-          "eb deploy",
+          "elasticbeanstalk update-environment",
+          "elasticbeanstalk wait",
         ]);
         const wait = run.commands.find(({ args }) => args[1] === "wait")!;
         expect(wait.args[2]).toBe(
@@ -1233,8 +1333,8 @@ describe("frontendDeploy", () => {
       expect(writes(run.commands)).toEqual([]);
     });
 
-    test("redeploying a commit already deployed deploys its existing version", async () => {
-      const { run, io } = setup({
+    test("redeploying a commit already deployed reuses its existing version", async () => {
+      const { run, io, output } = setup({
         appExists: true,
         environmentExists: true,
         versionExists: true,
@@ -1244,32 +1344,29 @@ describe("frontendDeploy", () => {
         await frontendDeploy(["--backend-env", "dev"], undefined, io),
       ).toBe(0);
 
-      expect(writes(run.commands)).toEqual([
+      expect(
+        run.commands
+          .filter(({ executable }) => executable === "git")
+          .map(({ args }) => args[0]),
+      ).not.toContain("archive");
+      expect(writesAfterRecord(run.commands)).toEqual([
         {
           executable: "aws",
           args: [
-            "route53",
-            "change-resource-record-sets",
-            "--hosted-zone-id",
-            "Z0123456789",
-            "--change-batch",
-            expect.any(String),
-          ],
-        },
-        {
-          executable: "eb",
-          args: ["init", "dlpnext", "--platform", SOLUTION_STACK],
-        },
-        {
-          executable: "eb",
-          args: [
-            "deploy",
+            "elasticbeanstalk",
+            "update-environment",
+            "--application-name",
+            "dlpnext",
+            "--environment-name",
             "dlpnext-whunter-feature",
-            "--version",
+            "--version-label",
             "whunter-feature-0123456",
           ],
         },
       ]);
+      expect(output.join("\n")).toMatch(
+        /Deploying the existing version whunter-feature-0123456 to dlpnext-whunter-feature/,
+      );
     });
 
     test.each([

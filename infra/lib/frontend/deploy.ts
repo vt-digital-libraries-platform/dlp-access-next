@@ -19,13 +19,14 @@ import {
   BRANCH_TAG,
   describeEnvironment,
   Environment,
+  eventsHint,
   LAUNCHED,
   readTags,
   UPDATED,
   Waiter,
   waitForEnvironment,
 } from "./environment";
-import { ensureApplication, FrontendPlan, initEbProject } from "./frontend";
+import { ensureApplication, FrontendPlan } from "./frontend";
 import {
   findHostedZone,
   findSecret,
@@ -70,7 +71,7 @@ export function deployFrontend(
   const secretExists = checkSecret(plan, run);
   const solutionStack = findSolutionStack(run);
 
-  ensureApplication(backend.serviceRoleArn, solutionStack, run);
+  ensureApplication(backend.serviceRoleArn, run);
   let client: Client;
   if (clientId === undefined) {
     client = createClient(plan, backend, run);
@@ -115,10 +116,11 @@ export function versionLabel(plan: FrontendPlan, commit: string): string {
 }
 
 /**
- * Pushes the commit to the branch's existing frontend with `eb deploy`, which
- * ships the committed HEAD. The settings, Cognito client and secret stay as
- * they are. The DNS record is upserted again, since a first deploy cut short
- * after creating the environment never wrote it.
+ * Updates the branch's existing frontend to the commit's version, creating
+ * the version when the application doesn't have it yet. The settings,
+ * Cognito client and secret stay as they are. The DNS record is upserted
+ * again, since a first deploy cut short after creating the environment never
+ * wrote it.
  */
 function redeploy(
   plan: FrontendPlan,
@@ -131,30 +133,46 @@ function redeploy(
   const hostedZoneId = findHostedZone(run);
   const environment = waitUntilReady(plan, existing, run, log);
   upsertRecord(plan, hostedZoneId, environment.CNAME, run);
-  // The application exists with its lifecycle policy, made by the first
-  // deploy, so only the local EB CLI config may be missing, e.g. in a clone.
-  // eb init refuses a platform version Beanstalk no longer offers, so it gets
-  // the newest, though eb deploy leaves the environment's platform alone.
-  initEbProject(findSolutionStack(run), run);
   const label = versionLabel(plan, commit);
-  // A new label makes eb deploy create the version from HEAD; an existing
-  // one, e.g. a commit deployed before, would fail as a duplicate.
   const reuseVersion = versionExists(label, run);
   log(
     `Deploying ${reuseVersion ? "the existing version " : ""}${label} to ${plan.environmentName}...`,
   );
-  run("eb", [
-    "deploy",
+  if (!reuseVersion) {
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "dlpnext-deploy-"));
+    try {
+      createVersion(plan, commit, label, workDir, run);
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+  }
+  // Only the version changes: an option setting passed here would take
+  // precedence over .ebextensions and freeze that option.
+  run("aws", [
+    "elasticbeanstalk",
+    "update-environment",
+    "--application-name",
+    FRONTEND_APPLICATION,
+    "--environment-name",
     plan.environmentName,
-    reuseVersion ? "--version" : "--label",
+    "--version-label",
     label,
   ]);
+  waitForEnvironment(plan, UPDATED, run);
   const deployed = describeEnvironment(plan, run);
   if (!deployed) {
     throw new Error(`${plan.environmentName} disappeared while deploying`);
   }
+  // A failed deployment rolls back and leaves the environment Ready on its
+  // previous version.
+  if (deployed.VersionLabel !== label) {
+    throw new Error(
+      `${plan.environmentName} is running ${deployed.VersionLabel ?? "no version"}, not ${label}: the update failed. ` +
+        eventsHint(plan),
+    );
+  }
   log(
-    `${plan.environmentName} is running ${deployed.VersionLabel ?? "no version"} (${deployed.Status}, health ${deployed.Health}) at ${plan.appUrl}.`,
+    `${plan.environmentName} is running ${deployed.VersionLabel} (${deployed.Status}, health ${deployed.Health}) at ${plan.appUrl}.`,
   );
 }
 
@@ -167,7 +185,7 @@ const PENDING: Record<string, Waiter> = {
 /**
  * The environment once it is Ready, waiting first if it is still launching,
  * e.g. after a first deploy cut short, or updating. Any other status, such as
- * Terminating, is refused: `eb deploy` would fail on it.
+ * Terminating, is refused: Beanstalk would reject the update.
  */
 function waitUntilReady(
   plan: FrontendPlan,
@@ -190,7 +208,7 @@ function waitUntilReady(
   if (current.Status !== "Ready") {
     throw new Error(
       `${plan.environmentName} is ${current.Status}, so it can't take a deploy. ` +
-        `Wait for it to settle and deploy again; check its events with: eb events ${plan.environmentName}`,
+        `Wait for it to settle and deploy again. ${eventsHint(plan)}`,
     );
   }
   return current;
@@ -408,11 +426,7 @@ function versionExists(label: string, run: CommandRunner): boolean {
   );
 }
 
-/**
- * Makes sure the application has the commit's version and returns its label.
- * The bundle is `git archive` of the commit, which leaves out the paths
- * marked export-ignore, as `eb deploy` ships it.
- */
+/** Makes sure the application has the commit's version and returns its label. */
 function ensureVersion(
   plan: FrontendPlan,
   commit: string,
@@ -420,9 +434,24 @@ function ensureVersion(
   run: CommandRunner,
 ): string {
   const label = versionLabel(plan, commit);
-  if (versionExists(label, run)) {
-    return label;
+  if (!versionExists(label, run)) {
+    createVersion(plan, commit, label, workDir, run);
   }
+  return label;
+}
+
+/**
+ * Creates the application version `label` from the commit. The bundle is
+ * `git archive` of the commit, which leaves out the paths marked
+ * export-ignore.
+ */
+function createVersion(
+  plan: FrontendPlan,
+  commit: string,
+  label: string,
+  workDir: string,
+  run: CommandRunner,
+): void {
   const bundle = path.join(workDir, `${label}.zip`);
   run("git", ["archive", "--format=zip", `--output=${bundle}`, commit]);
   const bucket = awsJson(run, ["elasticbeanstalk", "create-storage-location"])
@@ -441,7 +470,6 @@ function ensureVersion(
     "--source-bundle",
     `S3Bucket=${bucket},S3Key=${key}`,
   ]);
-  return label;
 }
 
 /**
