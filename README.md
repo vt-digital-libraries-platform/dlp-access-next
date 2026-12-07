@@ -83,6 +83,9 @@ npm install
 # returns AWS account id of the account logged into
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 
+# Once per account: the shared stack, holding the frontends' dlpnext image repository
+npm run deploy -- -c shared=true -c aws-account-id=$ACCOUNT
+
 # Deploy a backend environment (dev): Data, Api and Auth stacks, using an existing Cognito user pool and its federated identity provider
 npm run deploy -- -c backend-env=dev -c aws-account-id=$ACCOUNT -c user-pool-id=<user pool ID> -c identity-provider=VT-SSO-OIDC
 
@@ -107,6 +110,7 @@ With the `production` backend, both print a red warning banner first, which also
 - `-c production=true` switches to production sizing: three OpenSearch nodes across three AZs instead of one. It defaults to false and is separate from the environment name, so pass it for the real `production` deploy.
 - Environment names are lowercase and at most 20 characters.
 - The old frontend options (`frontend-branch`, `backend`, `certificate`) are rejected: frontends deploy with `npm run frontend:deploy`.
+- `-c shared=true` deploys the account's shared stack, `DlpAccessNext-Shared`, instead of a backend. It takes only `-c aws-account-id` and refuses the backend options. See [Shared stack (once per account)](docs/deployment.md#shared-stack-once-per-account).
 
 ### Frontend options (`npm run frontend:deploy`)
 

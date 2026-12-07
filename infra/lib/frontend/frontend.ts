@@ -10,6 +10,7 @@ import {
   defaultCertificateArn,
   FRONTEND_APPLICATION,
   FRONTEND_REGION,
+  MAX_APPLICATION_VERSIONS,
   frontendSecretName,
   validBranchSlug,
   webDomainName,
@@ -142,9 +143,6 @@ export function planFrontend(options: FrontendOptions): FrontendPlan {
 export function initEbProject(solutionStack: string, run: CommandRunner): void {
   run("eb", ["init", FRONTEND_APPLICATION, "--platform", solutionStack]);
 }
-
-/** Application versions kept before the oldest are deleted. */
-const MAX_APPLICATION_VERSIONS = 200;
 
 /**
  * Makes sure the shared Beanstalk application and the local EB CLI project

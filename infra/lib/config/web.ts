@@ -156,6 +156,19 @@ export const FRONTEND_REGION = "us-east-1";
 /** The Beanstalk application every frontend's environment lives in, one per account. */
 export const FRONTEND_APPLICATION = "dlpnext";
 
+/**
+ * The ECR repository holding every frontend's images, one per account, named
+ * after the Beanstalk application. The shared stack owns it.
+ */
+export const FRONTEND_REPOSITORY = FRONTEND_APPLICATION;
+
+/**
+ * Application versions the Beanstalk application keeps before the oldest are
+ * deleted. The repository keeps as many tagged images, so every kept version's
+ * image is still there.
+ */
+export const MAX_APPLICATION_VERSIONS = 200;
+
 /** The default certificate's ARN in the deploying account and region. */
 export function defaultCertificateArn(
   region: string,

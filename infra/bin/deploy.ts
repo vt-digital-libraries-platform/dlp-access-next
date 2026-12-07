@@ -2,12 +2,14 @@
 // Deploys with `cdk deploy --all`
 // Takes the same arguments as `cdk deploy`:
 //   npm run deploy -- -c backend-env=dev -c aws-account-id=$ACCOUNT -c user-pool-id=<pool> [other cdk flags]
+// or, once per account, for the shared stack (the frontends' image repository):
+//   npm run deploy -- -c shared=true -c aws-account-id=$ACCOUNT
 // Frontends deploy separately, with `npm run frontend:deploy`.
 // In CI (CI=true), --yes skips the confirmation;
 import { spawnSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
-import { optionsFromContext, planApp } from "../lib/app";
+import { optionsFromContext, planDeploy } from "../lib/app";
 import { spawnRunner } from "../lib/command-runner";
 import {
   contextFromArgs,
@@ -41,7 +43,7 @@ async function main(): Promise<number> {
   };
 
   // generate app plan. warn user if targeting production
-  const plan = planApp(optionsFromContext((key) => context[key]));
+  const plan = planDeploy(optionsFromContext((key) => context[key]));
   const warning = productionWarning(plan);
   if (warning) {
     console.log(`${alert(warning)}\n`);
@@ -53,7 +55,7 @@ async function main(): Promise<number> {
   if (check) {
     // The same credentials as cdk deploy, which gets every argument.
     const run = spawnRunner({
-      region: plan.config.region,
+      region: plan.kind === "shared" ? plan.region : plan.config.region,
       profile: profileFromArgs(args),
     });
     const { stacks, warnings } = checkDeploy(

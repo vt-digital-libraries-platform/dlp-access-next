@@ -1,4 +1,4 @@
-import { AppPlan } from "../app";
+import { AppPlan, DeployPlan } from "../app";
 import { awsJson, CommandError, CommandRunner } from "../command-runner";
 import { COGNITO_DIRECTORY } from "../config/environments";
 import { MODELS, tableName } from "../config/models";
@@ -6,7 +6,8 @@ import { MODELS, tableName } from "../config/models";
 /*
  * Checks the app plan before deployment
  *
- * checks: aws account, creds, existence of already deployed stacks
+ * checks: aws account, creds, existence of already deployed stacks, and for
+ * a backend, its tables, search domain and sign-in settings
  * returns: DeployCheck, like: "{ stacks, warnings }" based on check results
  */
 
@@ -35,7 +36,7 @@ const NOT_FOUND = /does not exist|not found|ResourceNotFound|NoSuchEntity/i;
 
 /** Looks up the stacks and named resources the plan would create or update. */
 export function lookupDeployedState(
-  plan: AppPlan,
+  plan: DeployPlan,
   run: CommandRunner,
 ): DeployedState {
   const aws = (args: string[]) => awsJson(run, args);
@@ -61,11 +62,10 @@ export function lookupDeployedState(
     return { callerAccount, stacks: {}, existingTables: [], errors };
   }
 
-  const stackNames = [
-    plan.dataStackName,
-    plan.apiStackName,
-    plan.authStackName,
-  ];
+  const stackNames =
+    plan.kind === "shared"
+      ? [plan.stackName]
+      : [plan.dataStackName, plan.apiStackName, plan.authStackName];
   const stacks: Record<string, StackState | undefined> = {};
   for (const name of stackNames) {
     stacks[name] = find(`stack ${name}`, () => {
@@ -81,6 +81,10 @@ export function lookupDeployedState(
       }
       return { status: stack.StackStatus as string, outputs };
     });
+  }
+
+  if (plan.kind === "shared") {
+    return { callerAccount, stacks, existingTables: [], errors };
   }
 
   const env = plan.config.name;
@@ -127,7 +131,10 @@ export interface DeployCheck {
 }
 
 /** Compares the plan with what is deployed. */
-export function checkDeploy(plan: AppPlan, state: DeployedState): DeployCheck {
+export function checkDeploy(
+  plan: DeployPlan,
+  state: DeployedState,
+): DeployCheck {
   const warnings = [...state.errors.map((error) => `Couldn't check ${error}`)];
   if (
     state.callerAccount !== undefined &&
@@ -161,6 +168,15 @@ export function checkDeploy(plan: AppPlan, state: DeployedState): DeployCheck {
     }
   }
 
+  if (plan.kind === "backend") {
+    warnings.push(...backendWarnings(plan, state));
+  }
+  return { stacks, warnings };
+}
+
+/** Warnings about a backend's tables, search domain and sign-in settings. */
+function backendWarnings(plan: AppPlan, state: DeployedState): string[] {
+  const warnings: string[] = [];
   if (state.existingTables.length > 0) {
     warnings.push(
       `Tables already exist outside the ${plan.dataStackName} stack, so creating it will fail: ${state.existingTables.join(", ")}. ` +
@@ -216,5 +232,5 @@ export function checkDeploy(plan: AppPlan, state: DeployedState): DeployCheck {
     }
   }
 
-  return { stacks, warnings };
+  return warnings;
 }

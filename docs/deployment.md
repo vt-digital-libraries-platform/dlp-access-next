@@ -7,6 +7,7 @@ How to create, update and destroy backends (the CDK app in `infra/`) and fronten
 - **Backend**: one environment's three stacks. `DlpAccessNext-<env>-Data` holds the DynamoDB tables and the OpenSearch domain. `DlpAccessNext-<env>-Api` holds the AppSync API, the streaming Lambda and the environment's Beanstalk instance role. `DlpAccessNext-<env>-Auth` records which existing Cognito user pool and identity provider the environment uses.
 - **Backend environment tiers**: `dev`, `pre-production` or `production`. These keep their tables when destroyed.
 - **Backend feature environments**: `f-<slug>`, such as `f-search`. It uses dev's settings, but its tables are deleted with its stacks.
+- **Shared stack**: `DlpAccessNext-Shared`, one per account. It holds the `dlpnext` ECR repository that every frontend's images are pushed to. It isn't part of any backend.
 - **Frontend**: one git branch of the Next.js app running against one backend: an Elastic Beanstalk environment `dlpnext-<slug>` in the account's shared `dlpnext` application, its own Cognito app client on the backend's user pool, the client's secret in Secrets Manager, and a DNS record. It isn't a CloudFormation stack; `frontend:deploy` and `frontend:destroy` create and remove those pieces. The slug is the branch name in lowercase, with every run of other characters replaced by `-` (`whunter/Multi_Env` becomes `whunter-multi-env`). The branch is served at `https://<slug>.dlp-access-dev.dlp.cloud.lib.vt.edu`.
 
 ## Before you start
@@ -47,6 +48,31 @@ Notes that apply to every command:
 cd infra
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 ```
+
+## Shared stack (once per account)
+
+Each account has one `DlpAccessNext-Shared` stack, deployed before the account's first frontend. It holds the `dlpnext` ECR repository (named after the Beanstalk application) that frontends push their images to:
+
+- **Immutable tags, scan on push.** An image is tagged with its commit, so a tag never moves.
+- **Untagged images expire after 1 day.** Only the newest 200 tagged images are kept, the same number of versions the Beanstalk application keeps.
+- **The repository is retained** if the stack is deleted, with its images.
+
+Deploy or update it with:
+
+```bash
+npm run deploy -- -c shared=true -c aws-account-id=$ACCOUNT
+```
+
+Notes:
+
+- It needs only the account: no `backend-env` or `user-pool-id`. Passing a backend option with `-c shared=true` is refused, so one command never deploys both.
+- The same stack check and prompt apply: the stack is listed as `create`, `update` or `busy`, with a warning if the credentials are for another account. There's no production warning, as the stack belongs to the account, not an environment; check the account before confirming in the production account.
+- Backend deploys and `cdk destroy --all` for a backend never include it, so destroying a backend can't delete the account's images.
+- To remove it, which you shouldn't need to, delete the stack with CloudFormation. The repository and its images stay; delete the repository separately with `aws ecr delete-repository --region us-east-1 --repository-name dlpnext --force` only if no frontend uses it.
+
+  ```bash
+  aws cloudformation delete-stack --region us-east-1 --stack-name DlpAccessNext-Shared
+  ```
 
 ## Create
 
@@ -172,7 +198,7 @@ npx cdk destroy --all -c backend-env=<env> -c aws-account-id=$ACCOUNT -c user-po
 Notes:
 
 - `-c user-pool-id` is needed only because the app checks it whenever the backend stacks are in the app. It must be a well-formed pool ID in the environment's region. **The pool is not deleted.** Destroying the Auth stack deletes only its two SSM parameters.
-- The app contains only the three backend stacks, so `--all` destroys only them.
+- The app contains only the three backend stacks, so `--all` destroys only them. The shared stack, and with it the account's images, is never part of a backend's app.
 - **Tables:** tier tables (`dev`, `pre-production`, `production`) are kept, with deletion protection still on. Recreating the tier fails until you delete or import them. Feature environment tables are deleted.
 - **OpenSearch:** the domain is deleted in every environment, along with its indexes.
 - To skip CDK and the `-c user-pool-id` check, delete the stacks with CloudFormation instead, Api first because it uses the Data stack's resources:
