@@ -15,7 +15,7 @@ Data pages won't load until 06 wires in the app settings; the environment's heal
 
 **Blocked by:** 01, 03, 04
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] Preflight refuses, before any change, when Docker isn't running or the repository is missing
 - [x] The image is built from HEAD's `git archive`, not the working tree, as linux/amd64
@@ -23,8 +23,8 @@ Data pages won't load until 06 wires in the app settings; the environment's heal
 - [x] The plan shows the image URI and built/reused
 - [x] The bundle holds `Dockerrun.aws.json`, `.ebextensions/` and `.platform/nginx/`
 - [x] New environments use the newest Docker AL2023 platform version
-- [ ] Health check path is `/api/health`; a new frontend reaches Ready/Green
-- [ ] HTTP redirects to HTTPS on a deployed frontend
+- [x] Health check path is `/api/health`; a new frontend reaches Ready/Green
+- [x] HTTP redirects to HTTPS on a deployed frontend
 - [x] A redeploy over a Node.js-platform environment is refused with destroy-and-redeploy guidance
 - [x] Prebuild hook removed; bundle tests rewritten for the new bundle
 - [x] `docs/deployment.md` describes the Docker flow and prerequisites
