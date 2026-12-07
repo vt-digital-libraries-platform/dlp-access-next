@@ -6,6 +6,8 @@ import { FrontendNames, FrontendPlan } from "./frontend";
 export const BRANCH_TAG = "dlpnext:branch";
 /** The environment tag recording the backend environment the frontend uses. */
 export const BACKEND_ENV_TAG = "dlpnext:backend-env";
+/** The environment tag recording the site, `REP_TYPE`, the frontend was created with. */
+export const REP_TYPE_TAG = "dlpnext:rep-type";
 
 /** Times an `aws elasticbeanstalk wait` (about 7 minutes each) is tried. */
 const MAX_WAITS = 4;

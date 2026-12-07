@@ -1524,6 +1524,7 @@ describe("frontendDeploy", () => {
       expect(JSON.parse(flagValue(createEnvironment, "--tags"))).toEqual([
         { Key: "dlpnext:branch", Value: "whunter/feature" },
         { Key: "dlpnext:backend-env", Value: "dev" },
+        { Key: "dlpnext:rep-type", Value: "federated" },
       ]);
       expect(optionSettings(run.commands)).toEqual([
         {
@@ -1564,6 +1565,7 @@ describe("frontendDeploy", () => {
           COGNITO_CLIENT_ID: "newclientid",
           COGNITO_IDENTITY_PROVIDER: "VTGateway",
           APP_BASE_URL: appUrl,
+          REP_TYPE: "federated",
         }).map(([OptionName, Value]) => ({
           Namespace: "aws:elasticbeanstalk:application:environment",
           OptionName,
@@ -1603,6 +1605,99 @@ describe("frontendDeploy", () => {
             },
           },
         ],
+      });
+    });
+
+    describe("--rep-type", () => {
+      /** The tags `create-environment` was given. */
+      const environmentTags = (commands: Command[]) => {
+        const create = commands.find(
+          ({ args }) => args[1] === "create-environment",
+        );
+        return JSON.parse(flagValue(create!.args, "--tags"));
+      };
+      const repTypeSetting = (commands: Command[]) =>
+        optionSettings(commands).filter(
+          ({ OptionName }: { OptionName: string }) => OptionName === "REP_TYPE",
+        );
+
+      test("sets the site as REP_TYPE and the dlpnext:rep-type tag, and shows it in the plan before asking", async () => {
+        const { run, io, output, questions } = setup();
+        io.ask = async (question) => {
+          questions.push(question);
+          expect(output.join("\n")).toMatch(/Site \(REP_TYPE\)\s+iawa\n/);
+          return "yes";
+        };
+
+        expect(
+          await frontendDeploy(
+            ["--backend-env", "dev", "--rep-type", "iawa"],
+            undefined,
+            io,
+          ),
+        ).toBe(0);
+
+        expect(questions).toHaveLength(1);
+        expect(repTypeSetting(run.commands)).toEqual([
+          {
+            Namespace: "aws:elasticbeanstalk:application:environment",
+            OptionName: "REP_TYPE",
+            Value: "iawa",
+          },
+        ]);
+        expect(environmentTags(run.commands)).toContainEqual({
+          Key: "dlpnext:rep-type",
+          Value: "iawa",
+        });
+      });
+
+      test("is lowercased, as the app reads it", async () => {
+        const { run, io } = setup();
+
+        await frontendDeploy(
+          ["--backend-env", "dev", "--rep-type", "IAWA"],
+          undefined,
+          io,
+        );
+
+        expect(repTypeSetting(run.commands)[0].Value).toBe("iawa");
+        expect(environmentTags(run.commands)).toContainEqual({
+          Key: "dlpnext:rep-type",
+          Value: "iawa",
+        });
+      });
+
+      test.each([
+        ["empty", ""],
+        ["a space", "iawa site"],
+        ["a slash", "iawa/test"],
+        ["a character a tag can't hold", "iawa!"],
+        ["over 64 characters", "a".repeat(65)],
+      ])("refuses one with %s before any command runs", async (_, repType) => {
+        const { run, io } = setup();
+
+        await expect(
+          frontendDeploy(
+            ["--backend-env", "dev", "--rep-type", repType],
+            undefined,
+            io,
+          ),
+        ).rejects.toThrow(/Invalid --rep-type/);
+        expect(run.commands).toEqual([]);
+      });
+
+      test("accepts 64 characters of letters, digits, _ . and -", async () => {
+        const repType = `a1_.-${"b".repeat(59)}`;
+        const { run, io } = setup();
+
+        expect(
+          await frontendDeploy(
+            ["--backend-env", "dev", "--rep-type", repType],
+            undefined,
+            io,
+          ),
+        ).toBe(0);
+        expect(repTypeSetting(run.commands)[0].Value).toBe(repType);
       });
     });
 
@@ -1936,19 +2031,20 @@ describe("frontendDeploy", () => {
         await frontendDeploy(["--backend-env", "dev"], undefined, io),
       ).toBe(0);
 
+      // Read before the prompt, for the site the plan shows, and again by
+      // the deploy's own checks.
+      const readTags = {
+        executable: "aws",
+        args: [
+          "elasticbeanstalk",
+          "list-tags-for-resource",
+          "--resource-arn",
+          environmentArn,
+        ],
+      };
       expect(
         run.commands.filter(({ args }) => args[1] === "list-tags-for-resource"),
-      ).toEqual([
-        {
-          executable: "aws",
-          args: [
-            "elasticbeanstalk",
-            "list-tags-for-resource",
-            "--resource-arn",
-            environmentArn,
-          ],
-        },
-      ]);
+      ).toEqual([readTags, readTags]);
       expect(run.commands).toContainEqual(bundleCommand);
       expect(writesAfterRecord(run.commands)).toEqual([
         {
@@ -2136,6 +2232,103 @@ describe("frontendDeploy", () => {
         );
       },
     );
+
+    describe("the site, REP_TYPE", () => {
+      const iawaTags = {
+        "dlpnext:branch": "whunter/feature",
+        "dlpnext:backend-env": "dev",
+        "dlpnext:rep-type": "iawa",
+      };
+
+      test("is kept, and the plan shows the environment's, not the default", async () => {
+        const { run, io, output, questions } = setup({
+          appExists: true,
+          environmentExists: true,
+          tags: iawaTags,
+        });
+        io.ask = async (question) => {
+          questions.push(question);
+          expect(output.join("\n")).toMatch(
+            /Site \(REP_TYPE\)\s+iawa \(set when the frontend was created: a redeploy keeps it\)\n/,
+          );
+          return "yes";
+        };
+
+        expect(
+          await frontendDeploy(["--backend-env", "dev"], undefined, io),
+        ).toBe(0);
+
+        expect(questions).toHaveLength(1);
+        const update = run.commands.find(
+          ({ args }) => args[1] === "update-environment",
+        );
+        expect(update!.args).not.toContain("--option-settings");
+        expect(update!.args).not.toContain("--tags");
+      });
+
+      test("deploys when --rep-type names the site it already serves, in any case", async () => {
+        const { io } = setup({
+          appExists: true,
+          environmentExists: true,
+          tags: iawaTags,
+        });
+
+        expect(
+          await frontendDeploy(
+            ["--backend-env", "dev", "--rep-type", "IAWA"],
+            undefined,
+            io,
+          ),
+        ).toBe(0);
+      });
+
+      test("refuses before the prompt, changing nothing, a --rep-type other than the site it serves, with destroy-and-redeploy guidance", async () => {
+        const { run, io, questions } = setup({
+          appExists: true,
+          environmentExists: true,
+          tags: iawaTags,
+        });
+
+        await expect(
+          frontendDeploy(
+            ["--backend-env", "dev", "--rep-type", "federated"],
+            undefined,
+            io,
+          ),
+        ).rejects.toThrow(
+          /dlpnext-whunter-feature serves site "iawa", not "federated".*npm run frontend:destroy -- --backend-env dev --branch whunter\/feature\n.*npm run frontend:deploy -- --backend-env dev --rep-type federated/s,
+        );
+        expect(questions).toEqual([]);
+        expect(writes(run.commands)).toEqual([]);
+      });
+
+      test("counts a frontend created before --rep-type, with no tag, as the default site", async () => {
+        const { io, output } = setup({
+          appExists: true,
+          environmentExists: true,
+        });
+
+        expect(
+          await frontendDeploy(
+            ["--backend-env", "dev", "--rep-type", "federated"],
+            undefined,
+            io,
+          ),
+        ).toBe(0);
+        expect(output.join("\n")).toMatch(
+          /Site \(REP_TYPE\)\s+federated \(no dlpnext:rep-type tag: REP_TYPE is unset, so the app uses federated\)/,
+        );
+
+        const other = setup({ appExists: true, environmentExists: true });
+        await expect(
+          frontendDeploy(
+            ["--backend-env", "dev", "--rep-type", "iawa"],
+            undefined,
+            other.io,
+          ),
+        ).rejects.toThrow(/serves site "federated", not "iawa"/);
+      });
+    });
 
     test("refuses, changing nothing, an environment that is terminating", async () => {
       const { run, io } = setup({

@@ -4,12 +4,16 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `--rep-type` is accepted and validated (allowed tag characters, sensible length)
-- [ ] Default is `federated` when the option is left out
-- [ ] The plan shows the value before the prompt
-- [ ] A new environment gets `REP_TYPE` and the `dlpnext:rep-type` tag
-- [ ] A redeploy doesn't change `REP_TYPE`
+- [x] `--rep-type` is accepted and validated (allowed tag characters, sensible length)
+- [x] Default is `federated` when the option is left out
+- [x] The plan shows the value before the prompt
+- [x] A new environment gets `REP_TYPE` and the `dlpnext:rep-type` tag
+- [x] A redeploy doesn't change `REP_TYPE`
 - [ ] A frontend created with a non-default value shows that site
-- [ ] Tests and `docs/deployment.md` updated
+- [x] Tests and `docs/deployment.md` updated
+
+A redeploy that passes a different `--rep-type` from the environment's `dlpnext:rep-type` tag is refused before the prompt, with destroy-and-redeploy commands; leaving the option out keeps the frontend's site, and the plan shows it. A frontend created before this ticket has no tag and counts as `federated`. The value is lowercased, as the app reads it, and is limited to letters, digits and `_ . -`, 1 to 64 characters.
+
+Left for a human: the unticked box needs a real frontend created with, e.g., `--rep-type iawa`, checking that its home page and browse pages show that site's collections.

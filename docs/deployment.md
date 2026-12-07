@@ -165,6 +165,7 @@ Notes:
 - **The Beanstalk application version, `<slug>-<short SHA>`, holds only what runs the image:** a `Dockerrun.aws.json` naming it (container port 3000) and the commit's `.ebextensions/` (the settings every frontend shares, including the load balancer's health check on `/api/health`) and `.platform/nginx/` (the HTTP-to-HTTPS redirect).
 - The certificate defaults to the stored wildcard certificate for `*.dlp-access-dev.dlp.cloud.lib.vt.edu`. Pass `--certificate <ACM certificate ARN>` only to use a different one, which must be in the same account and region.
 - Add `--production` for a production-sized instance.
+- `--rep-type <site>` picks the site the frontend serves, such as `iawa`; it defaults to `federated`. One image serves any site: the value becomes the environment's `REP_TYPE` variable and its `dlpnext:rep-type` tag, and the plan shows it before the prompt. It is lowercased, as the app reads it, and may only have letters, digits and `_ . -`, at most 64 characters.
 - **Before creating the frontend, and before anything changes, it checks the account's [`dlpnext/app-settings` secret](#app-settings-secret-once-per-account)** has all five keys, and refuses, naming the secret or the missing keys, if not. The environment gets each key as an environment secret.
 - The frontend creates its own Cognito app client on the environment's pool. The provider named by the backend's `identity-provider` must exist on the pool, or creating the client fails.
 - A new environment is created on the newest version of the Docker on Amazon Linux 2023 platform branch.
@@ -173,6 +174,8 @@ Notes:
 ### Update a frontend
 
 Run the same command. When the branch's frontend exists, `frontend:deploy` only ships HEAD to it. It refuses if the frontend was created for another branch name with the same slug, or for another backend, or if its environment lacks the branch and backend tags (it was made some other way). It builds and pushes the commit's image unless the repository has it, then builds the commit's application version if the `dlpnext` application doesn't have it yet (a commit deployed before reuses its version), updates the environment to it, and waits for the update to finish. Settings made at creation (certificate, instance size, environment variables and the app-settings references) aren't changed; change them with `aws elasticbeanstalk update-environment --option-settings`, or destroy and redeploy the frontend.
+
+The site, `REP_TYPE`, is a creation-time setting too, and the plan shows the one the frontend serves. Leave `--rep-type` out of a redeploy, or pass the same site; a different one is refused before the prompt. To change the site, destroy the frontend and deploy it again with the new `--rep-type`, so its `dlpnext:rep-type` tag stays true (setting `REP_TYPE` with `update-environment` would leave the tag behind). A frontend created before `--rep-type` has no tag and no `REP_TYPE`, so it serves `federated`.
 
 #### A frontend still on the Node.js platform
 

@@ -48,14 +48,14 @@ Locally, put Cognito config in `.env.local` (git-ignored)
 
 Data pages read the legacy AppSync API and the site's settings from these variables. They're read on the server when a request arrives, never built into the app, so one build serves any backend or site:
 
-| Variable                          | Value                                                                   |
-| --------------------------------- | ----------------------------------------------------------------------- |
-| `AWS_APPSYNC_GRAPHQL_ENDPOINT`    | The legacy AppSync API's GraphQL URL.                                   |
-| `AWS_APPSYNC_API_KEY`             | Its API key.                                                            |
-| `RIGHTS_APPSYNC_GRAPHQL_ENDPOINT` | The rights-statements AppSync API's GraphQL URL.                        |
-| `RIGHTS_APPSYNC_API_KEY`          | Its API key.                                                            |
-| `FEEDBACK_API_ENDPOINT`           | The feedback API's base URL; the feedback form posts to `<url>/submit`. |
-| `REP_TYPE`                        | Optional. The site to serve, such as `iawa`. Defaults to `federated`.   |
+| Variable                          | Value                                                                                                                              |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `AWS_APPSYNC_GRAPHQL_ENDPOINT`    | The legacy AppSync API's GraphQL URL.                                                                                              |
+| `AWS_APPSYNC_API_KEY`             | Its API key.                                                                                                                       |
+| `RIGHTS_APPSYNC_GRAPHQL_ENDPOINT` | The rights-statements AppSync API's GraphQL URL.                                                                                   |
+| `RIGHTS_APPSYNC_API_KEY`          | Its API key.                                                                                                                       |
+| `FEEDBACK_API_ENDPOINT`           | The feedback API's base URL; the feedback form posts to `<url>/submit`.                                                            |
+| `REP_TYPE`                        | Optional. The site to serve, such as `iawa`. Defaults to `federated`. Deployed frontends get it from `frontend:deploy --rep-type`. |
 
 `npm run dev:aws` starts `next dev` with all but `REP_TYPE` loaded from the account's `dlpnext/app-settings` secret (a JSON object with those keys, made by hand outside CDK, like the user pool). It needs the AWS CLI, logged in to the account. Deployed frontends get the same keys from that secret as Beanstalk environment secrets; see [App settings secret](docs/deployment.md#app-settings-secret-once-per-account) for creating it and refreshing a frontend after a value changes.
 

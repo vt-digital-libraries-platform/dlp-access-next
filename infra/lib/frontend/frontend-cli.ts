@@ -7,7 +7,7 @@ import {
   productionWarningFor,
 } from "../deployment/deploy-cli";
 import { FRONTEND_REGION } from "../config/web";
-import { checkExistingPlatform, deployFrontend } from "./deploy";
+import { checkExistingFrontend, deployFrontend, ExistingSite } from "./deploy";
 import { destroyFrontend } from "./destroy";
 import { planImage } from "./image";
 import {
@@ -15,6 +15,7 @@ import {
   FrontendPlan,
   planFrontend,
   planFrontendNames,
+  parseRepType,
 } from "./frontend";
 import { readFrontendStatus } from "./status";
 
@@ -46,6 +47,7 @@ export async function frontendDeploy(
       branch: { type: "string" },
       production: { type: "boolean" },
       certificate: { type: "string" },
+      "rep-type": { type: "string" },
       profile: { type: "string" },
       yes: { type: "boolean", short: "y" },
     },
@@ -53,6 +55,8 @@ export async function frontendDeploy(
     allowPositionals: false,
   });
   const yes = checkYes(values.yes, ci);
+  // Refused before any command runs.
+  parseRepType(values["rep-type"]);
   const { plan, run } = planWithRunner(values, io);
   if (values.branch !== undefined) {
     checkHeadIsOn(plan.branch, run);
@@ -71,8 +75,10 @@ export async function frontendDeploy(
   // Only the commit is deployed, so local edits are left out.
   const commit = run("git", ["rev-parse", "--verify", "HEAD"]).trim();
   const image = planImage(commit, run, values.profile);
-  checkExistingPlatform(plan, run);
-  io.log(`About to deploy a frontend:\n\n${describeFrontendPlan(plan)}\n`);
+  const existing = checkExistingFrontend(plan, run);
+  io.log(
+    `About to deploy a frontend:\n\n${describeFrontendPlan(plan, existing)}\n`,
+  );
   io.log(`App source: commit ${commit}`);
   io.log(
     `Image: ${image.uri} (${image.exists ? "already in the repository: reused, not rebuilt" : "built from the commit and pushed"})\n`,
@@ -212,6 +218,7 @@ function planWithRunner(
     readonly branch?: string;
     readonly production?: boolean;
     readonly certificate?: string;
+    readonly "rep-type"?: string;
     readonly profile?: string;
   },
   io: FrontendIO,
@@ -223,6 +230,7 @@ function planWithRunner(
     branch: values.branch ?? currentBranch(run),
     production: values.production,
     certificate: values.certificate,
+    repType: values["rep-type"],
     awsAccountId: awsJson(run, ["sts", "get-caller-identity"])
       .Account as string,
   });
@@ -269,8 +277,14 @@ function checkHeadIsOn(branch: string, run: CommandRunner): void {
   }
 }
 
-/** The confirmation text shown before deploying a frontend. */
-export function describeFrontendPlan(plan: FrontendPlan): string {
+/**
+ * The confirmation text shown before deploying a frontend; `existing` is the
+ * site the branch's frontend serves, when it has one.
+ */
+export function describeFrontendPlan(
+  plan: FrontendPlan,
+  existing?: ExistingSite,
+): string {
   return formatRows([
     ["Branch", plan.branch],
     ["Backend env", plan.backendEnv],
@@ -281,7 +295,18 @@ export function describeFrontendPlan(plan: FrontendPlan): string {
     ["App URL", plan.appUrl],
     ["Certificate", plan.certificate],
     ["Client secret", plan.secretName],
+    ["Site (REP_TYPE)", describeSite(plan, existing)],
   ]);
+}
+
+/** The site the deploy leaves the frontend serving. */
+function describeSite(plan: FrontendPlan, existing?: ExistingSite): string {
+  if (!existing) {
+    return plan.repType;
+  }
+  return existing.tagged
+    ? `${existing.repType} (set when the frontend was created: a redeploy keeps it)`
+    : `${existing.repType} (no dlpnext:rep-type tag: REP_TYPE is unset, so the app uses ${existing.repType})`;
 }
 
 /** The confirmation text shown before destroying a frontend. */

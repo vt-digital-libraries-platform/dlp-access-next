@@ -8,6 +8,7 @@ import {
 import {
   checkCertificateArn,
   defaultCertificateArn,
+  DEFAULT_REP_TYPE,
   FRONTEND_APPLICATION,
   FRONTEND_REGION,
   MAX_APPLICATION_VERSIONS,
@@ -31,6 +32,8 @@ export interface FrontendOptions {
   readonly certificate?: string;
   /** The account the credentials belong to. */
   readonly awsAccountId: string;
+  /** The site a new environment serves, as `REP_TYPE`. Defaults to DEFAULT_REP_TYPE. */
+  readonly repType?: string;
 }
 
 /** The names a branch's frontend has, whatever backend it attaches to. */
@@ -52,6 +55,10 @@ export interface FrontendPlan extends FrontendNames {
   readonly production: boolean;
   readonly instanceType: string;
   readonly certificate: string;
+  /** The site a new environment serves, as `REP_TYPE`. */
+  readonly repType: string;
+  /** Whether `--rep-type` was passed, rather than left to the default. */
+  readonly repTypeChosen: boolean;
 }
 
 /** The backend environment `--backend-env` names; throws when it is missing or unknown. */
@@ -76,6 +83,28 @@ function checkTagValue(branch: string): void {
       `Invalid branch ${JSON.stringify(branch)}: the environment is tagged with the branch name, which may only have letters, digits, spaces and _ . : / = + - @, at most 256 characters`,
     );
   }
+}
+
+// Characters a tag value allows that also suit a site ID, lowercase as the
+// app reads it.
+const REP_TYPE = /^[a-z0-9_.-]{1,64}$/;
+
+/**
+ * The site `--rep-type` names, lowercased as the app reads it, or
+ * DEFAULT_REP_TYPE when it is left out. Throws when it isn't 1 to 64
+ * letters, digits, _ . or -: it becomes the dlpnext:rep-type tag's value.
+ */
+export function parseRepType(repType: string | undefined): string {
+  if (repType === undefined) {
+    return DEFAULT_REP_TYPE;
+  }
+  const site = repType.toLowerCase();
+  if (!REP_TYPE.test(site)) {
+    throw new Error(
+      `Invalid --rep-type ${JSON.stringify(repType)}: the site may only have letters, digits and _ . -, 1 to 64 characters, e.g. iawa`,
+    );
+  }
+  return site;
 }
 
 /** Validates the branch name and works out its frontend's names. */
@@ -132,6 +161,8 @@ export function planFrontend(options: FrontendOptions): FrontendPlan {
     certificate:
       options.certificate ??
       defaultCertificateArn(config.region, options.awsAccountId),
+    repType: parseRepType(options.repType),
+    repTypeChosen: options.repType !== undefined,
   };
 }
 

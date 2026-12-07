@@ -12,6 +12,7 @@ import {
   APP_SETTINGS_KEYS,
   CALLBACK_PATH,
   CONTAINER_PORT,
+  DEFAULT_REP_TYPE,
   FRONTEND_APPLICATION,
   LOCAL_ORIGIN,
   onPlatformBranch,
@@ -25,6 +26,7 @@ import {
   eventsHint,
   LAUNCHED,
   readTags,
+  REP_TYPE_TAG,
   UPDATED,
   Waiter,
   waitForEnvironment,
@@ -135,8 +137,8 @@ function redeploy(
   run: CommandRunner,
   log: (text: string) => void,
 ): void {
-  checkTags(plan, existing, run);
   checkPlatform(plan, existing);
+  checkRepType(plan, checkTags(plan, existing, run));
   const hostedZoneId = findHostedZone(run);
   const environment = waitUntilReady(plan, existing, run, log);
   ensureImage(image, run, log);
@@ -258,7 +260,7 @@ function checkTags(
   plan: FrontendPlan,
   environment: Environment,
   run: CommandRunner,
-): void {
+): Map<string, string> {
   const tags = readTags(environment, run);
   const recreate = `Destroy the frontend and deploy again to recreate it for branch ${JSON.stringify(plan.branch)} on backend env ${JSON.stringify(plan.backendEnv)}.`;
   const missing = [BRANCH_TAG, BACKEND_ENV_TAG].filter((key) => !tags.has(key));
@@ -281,20 +283,62 @@ function checkTags(
         `and its Cognito client is on that backend's user pool.\n${recreate}`,
     );
   }
+  return tags;
+}
+
+/** The site an existing frontend serves, which a redeploy keeps. */
+export interface ExistingSite {
+  readonly repType: string;
+  /**
+   * Whether the environment has the dlpnext:rep-type tag. One created before
+   * `--rep-type` has none, and no REP_TYPE: the app uses its default.
+   */
+  readonly tagged: boolean;
 }
 
 /**
- * Refuses, changing nothing, a branch whose frontend can't take the image,
- * so the refusal comes before the prompt. `deployFrontend` checks again.
+ * Refuses, changing nothing, a branch whose frontend can't take the image or
+ * serves another site than `--rep-type` names, so the refusal comes before
+ * the prompt, and returns the site an existing frontend serves.
+ * `deployFrontend` checks again.
  */
-export function checkExistingPlatform(
+export function checkExistingFrontend(
   plan: FrontendPlan,
   run: CommandRunner,
-): void {
+): ExistingSite | undefined {
   const existing = describeEnvironment(plan, run);
-  if (existing) {
-    checkPlatform(plan, existing);
+  if (!existing) {
+    return undefined;
   }
+  checkPlatform(plan, existing);
+  return checkRepType(plan, readTags(existing, run));
+}
+
+/**
+ * The site the environment serves, refusing a `--rep-type` that names
+ * another: REP_TYPE is set only when the environment is created, so a
+ * redeploy can't change it.
+ */
+function checkRepType(
+  plan: FrontendPlan,
+  tags: Map<string, string>,
+): ExistingSite {
+  const tagged = tags.get(REP_TYPE_TAG);
+  const site = {
+    repType: tagged ?? DEFAULT_REP_TYPE,
+    tagged: tagged !== undefined,
+  };
+  if (plan.repTypeChosen && plan.repType !== site.repType) {
+    throw new Error(
+      `${plan.environmentName} serves site ${JSON.stringify(site.repType)}, not ${JSON.stringify(plan.repType)}: ` +
+        `REP_TYPE is set when a frontend is created, and a redeploy keeps it.\n` +
+        `To change it, destroy the frontend, then deploy it again:\n` +
+        `  npm run frontend:destroy -- --backend-env ${plan.backendEnv} --branch ${plan.branch}\n` +
+        `  npm run frontend:deploy -- --backend-env ${plan.backendEnv} --rep-type ${plan.repType}\n` +
+        `Its URL, ${plan.appUrl}, stays the same; its Cognito client ID changes.`,
+    );
+  }
+  return site;
 }
 
 /**
@@ -639,6 +683,7 @@ function dynamicSettings(
       COGNITO_IDENTITY_PROVIDER: backend.identityProvider,
       // The origin the browser uses; the server only sees the proxy's.
       APP_BASE_URL: plan.appUrl,
+      REP_TYPE: plan.repType,
     }).map(([name, value]): [string, string, string] => [
       "aws:elasticbeanstalk:application:environment",
       name,
@@ -694,6 +739,7 @@ function createEnvironment(
     JSON.stringify([
       { Key: BRANCH_TAG, Value: plan.branch },
       { Key: BACKEND_ENV_TAG, Value: plan.backendEnv },
+      { Key: REP_TYPE_TAG, Value: plan.repType },
     ]),
     "--option-settings",
     JSON.stringify(
