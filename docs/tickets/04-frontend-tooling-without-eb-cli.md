@@ -8,11 +8,13 @@ Behaviour visible to the user does not change: same plan, same prompts, same ref
 
 **Status:** ready-for-agent
 
-- [ ] No `eb` command is run anywhere in the `frontend:*` tooling
-- [ ] A first deploy creates the application when missing, without `eb init`
-- [ ] A redeploy of a new commit creates its version and updates the environment
-- [ ] A redeploy of a commit already deployed reuses its version
-- [ ] A redeploy waits for the update to finish and reports status and health
-- [ ] Fake-runner tests updated; no test expects `eb` calls
-- [ ] Docs no longer list the EB CLI as a prerequisite
+- [x] No `eb` command is run anywhere in the `frontend:*` tooling
+- [x] A first deploy creates the application when missing, without `eb init`
+- [x] A redeploy of a new commit creates its version and updates the environment
+- [x] A redeploy of a commit already deployed reuses its version
+- [x] A redeploy waits for the update to finish and reports status and health
+- [x] Fake-runner tests updated; no test expects `eb` calls
+- [x] Docs no longer list the EB CLI as a prerequisite
 - [ ] A real redeploy of an existing dev frontend succeeds
+
+Left for a human: the last box needs a real redeploy of an existing dev frontend (`npm run frontend:deploy -- --backend-env dev` from `infra/`, with the frontend's branch checked out at a new commit), which the agent couldn't run.
