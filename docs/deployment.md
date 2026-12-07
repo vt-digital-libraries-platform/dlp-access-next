@@ -169,7 +169,7 @@ Notes:
 - **Before creating the frontend, and before anything changes, it checks the account's [`dlpnext/app-settings` secret](#app-settings-secret-once-per-account)** has all five keys, and refuses, naming the secret or the missing keys, if not. The environment gets each key as an environment secret.
 - The frontend creates its own Cognito app client on the environment's pool. The provider named by the backend's `identity-provider` must exist on the pool, or creating the client fails.
 - A new environment is created on the newest version of the Docker on Amazon Linux 2023 platform branch.
-- It waits for the new environment, then points the branch's domain name at it. `npm run frontend:status` prints the URL and sign-in settings afterwards.
+- It waits for the new environment, then points the branch's domain name at it. `npm run frontend:status` prints the URL, sign-in settings and [what it is running](#see-what-a-frontend-is-running) afterwards.
 
 ### Update a frontend
 
@@ -179,14 +179,32 @@ The site, `REP_TYPE`, is a creation-time setting too, and the plan shows the one
 
 #### A frontend still on the Node.js platform
 
-Frontends created before the move to Docker run on the Node.js platform, and a redeploy refuses them: an environment can't change platform, and there is no automatic migration. Destroy the frontend and deploy it again, from its branch:
+Frontends created before the move to Docker run on the Node.js platform, and a redeploy refuses them: an environment can't change platform, and there is no automatic migration. `npm run frontend:status` warns about one. Destroy the frontend and deploy it again, from its branch:
 
 ```bash
 npm run frontend:destroy -- --backend-env <env> --branch <branch>
-npm run frontend:deploy -- --backend-env <env>
+npm run frontend:deploy -- --backend-env <env> --branch <branch>
 ```
 
 The URL stays the same. The new frontend gets a new Cognito app client, so its client ID changes; update anything that uses the old one, such as a local `.env`. If the `dlpnext` application still has the Node.js version for the same commit (same label), the deploy deletes it and builds the Docker version in its place.
+
+### See what a frontend is running
+
+From `infra/`, for the checked-out branch's frontend (or pass `--branch <name>`, and `--profile <profile>` for other credentials):
+
+```bash
+npm run frontend:status
+```
+
+It only reads, and prints:
+
+- the branch, the app URL, the Beanstalk endpoint, its state and health, and the application version;
+- **the image** the version runs, `<account>.dkr.ecr.us-east-1.amazonaws.com/dlpnext:<full commit SHA>`, and **the commit**, read from the version's description. A version from the Node.js platform has no image, and one the application no longer lists shows as unknown;
+- **the platform**, such as `64bit Amazon Linux 2023 v4.14.5 running Docker`. A frontend still on the Node.js platform gets a warning, with the commands to [destroy and redeploy it](#a-frontend-still-on-the-nodejs-platform);
+- **the site**, the environment's `REP_TYPE` variable as the app reads it. When `REP_TYPE` is unset, as on a frontend created before `--rep-type`, it shows `federated`, the app's default; when the `dlpnext:rep-type` tag says something else, it shows that too;
+- the backend env, and what a local run needs to sign in with the frontend's Cognito client: issuer, client ID, identity provider, and the name of the secret holding the client secret (never its value).
+
+A value an older frontend doesn't have shows as unknown, unset or `(no tag)`. A branch with no frontend, or one being destroyed, exits 1 and says so.
 
 ### New backend and new frontend together
 

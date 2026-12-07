@@ -95,7 +95,7 @@ npm run deploy -- -c backend-env=production -c aws-account-id=<production accoun
 # Deploy the current branch's frontend, attached to a backend that is already deployed (dev). Creates it the first time, then pushes HEAD
 npm run frontend:deploy -- --backend-env dev
 
-# Show where a frontend is and how it signs in
+# Show where a frontend is, what it runs (image, commit, platform, site) and how it signs in
 npm run frontend:status
 ```
 

@@ -31,7 +31,7 @@ import {
   Waiter,
   waitForEnvironment,
 } from "./environment";
-import { ensureApplication, FrontendPlan } from "./frontend";
+import { ensureApplication, FrontendNames, FrontendPlan } from "./frontend";
 import { ensureImage, FrontendImage, withWorkDir } from "./image";
 import {
   findAppSettings,
@@ -354,10 +354,24 @@ function checkPlatform(plan: FrontendPlan, environment: Environment): void {
   throw new Error(
     `${plan.environmentName} runs on "${environment.SolutionStackName}", not ${PLATFORM_BRANCH.runtime} on ${PLATFORM_BRANCH.os}, ` +
       `so it can't run the app's container image.\n` +
-      `Destroy it, then deploy again to recreate it on ${PLATFORM_BRANCH.runtime}:\n` +
-      `  npm run frontend:destroy -- --backend-env ${plan.backendEnv} --branch ${plan.branch}\n` +
-      `  npm run frontend:deploy -- --backend-env ${plan.backendEnv}\n` +
-      `Its URL, ${plan.appUrl}, stays the same; its Cognito client ID changes.`,
+      recreateOnPlatformBranch(plan, plan.backendEnv),
+  );
+}
+
+/**
+ * How to move a frontend off another platform, such as Node.js, onto the
+ * platform branch: destroy it and deploy it again. `backendEnv` is the one
+ * the frontend uses, when it is known.
+ */
+export function recreateOnPlatformBranch(
+  names: Pick<FrontendNames, "branch" | "appUrl">,
+  backendEnv = "<env>",
+): string {
+  return (
+    `Destroy it, then deploy again to recreate it on ${PLATFORM_BRANCH.runtime}:\n` +
+    `  npm run frontend:destroy -- --backend-env ${backendEnv} --branch ${names.branch}\n` +
+    `  npm run frontend:deploy -- --backend-env ${backendEnv} --branch ${names.branch}\n` +
+    `Its URL, ${names.appUrl}, stays the same; its Cognito client ID changes.`
   );
 }
 
@@ -530,6 +544,21 @@ function writeSecret(
  * whole source for the Node.js platform.
  */
 const IMAGE_VERSION_PREFIX = "Docker image ";
+
+/**
+ * The commit whose image a version runs, from its description, or undefined
+ * for a version that doesn't run one, such as a Node.js platform version.
+ */
+export function versionCommit(
+  description: string | undefined,
+): string | undefined {
+  if (!description?.startsWith(IMAGE_VERSION_PREFIX)) {
+    return undefined;
+  }
+  return /^[0-9a-f]{40}\b/.exec(
+    description.slice(IMAGE_VERSION_PREFIX.length),
+  )?.[0];
+}
 
 /**
  * Makes sure the application has the commit's version, which runs its image,

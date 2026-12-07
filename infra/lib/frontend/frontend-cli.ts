@@ -6,8 +6,18 @@ import {
   isProductionEnv,
   productionWarningFor,
 } from "../deployment/deploy-cli";
-import { FRONTEND_REGION } from "../config/web";
-import { checkExistingFrontend, deployFrontend, ExistingSite } from "./deploy";
+import {
+  DEFAULT_REP_TYPE,
+  FRONTEND_REGION,
+  onPlatformBranch,
+  PLATFORM_BRANCH,
+} from "../config/web";
+import {
+  checkExistingFrontend,
+  deployFrontend,
+  ExistingSite,
+  recreateOnPlatformBranch,
+} from "./deploy";
 import { destroyFrontend } from "./destroy";
 import { planImage } from "./image";
 import {
@@ -17,7 +27,7 @@ import {
   planFrontendNames,
   parseRepType,
 } from "./frontend";
-import { readFrontendStatus } from "./status";
+import { FrontendStatus, readFrontendStatus, RunningImage } from "./status";
 
 /** Everything the frontend commands do outside the process. Tests replace it. */
 export interface FrontendIO {
@@ -145,9 +155,11 @@ export async function frontendDestroy(
 }
 
 /**
- * `frontend:status`: prints how to reach the branch's frontend and what a
- * local run needs to sign in with its Cognito client: never the client
- * secret's value. Returns the exit code, 1 when the branch has no frontend.
+ * `frontend:status`: prints how to reach the branch's frontend, what it runs
+ * (image, commit, platform and site), and what a local run needs to sign in
+ * with its Cognito client: never the client secret's value. Warns about a
+ * frontend on another platform, which a redeploy refuses. Returns the exit
+ * code, 1 when the branch has no frontend.
  */
 export async function frontendStatus(
   argv: readonly string[],
@@ -180,6 +192,15 @@ export async function frontendStatus(
       ) + "\n",
     );
   }
+  if (status.platform !== undefined && !onPlatformBranch(status.platform)) {
+    io.log(
+      io.alert(
+        `${names.environmentName} runs on "${status.platform}", not ${PLATFORM_BRANCH.runtime} on ${PLATFORM_BRANCH.os}, ` +
+          `so frontend:deploy refuses to redeploy it.\n` +
+          recreateOnPlatformBranch(status, status.backendEnv),
+      ) + "\n",
+    );
+  }
   const unset = "(not set)";
   io.log(
     formatRows([
@@ -188,6 +209,13 @@ export async function frontendStatus(
       ["Endpoint", status.endpoint],
       ["State", `${status.status} (health ${status.health})`],
       ["Version", status.versionLabel ?? "none"],
+      ["Image", describeImage(status.image)],
+      [
+        "Commit",
+        status.image.state === "image" ? status.image.commit : "unknown",
+      ],
+      ["Platform", status.platform ?? "unknown"],
+      ["Site (REP_TYPE)", describeRunningSite(status)],
       ["Backend env", status.backendEnv ?? "(no tag)"],
       ["Cognito issuer", status.cognitoIssuer ?? unset],
       ["Client ID", status.cognitoClientId ?? unset],
@@ -198,6 +226,41 @@ export async function frontendStatus(
       `aws secretsmanager get-secret-value --secret-id ${status.secretName}`,
   );
   return 0;
+}
+
+/** The image a frontend runs, or why there is none to show. */
+function describeImage(image: RunningImage): string {
+  switch (image.state) {
+    case "image":
+      return image.uri;
+    case "none":
+      return "none: no version is running";
+    case "unlisted":
+      return `unknown: the application has no version ${image.versionLabel}`;
+    case "not-image":
+      return `none: ${image.versionLabel} is not a container image`;
+  }
+}
+
+/**
+ * The site a frontend serves: its REP_TYPE, read as the app reads it, noting
+ * a dlpnext:rep-type tag that says otherwise.
+ */
+function describeRunningSite(
+  status: Pick<FrontendStatus, "repType" | "repTypeTag">,
+): string {
+  const serving = status.repType ? status.repType.toLowerCase() : undefined;
+  const site = serving ?? DEFAULT_REP_TYPE;
+  const notes: string[] = [];
+  if (serving === undefined) {
+    notes.push("REP_TYPE is unset, so the app uses its default");
+  }
+  if (status.repTypeTag !== undefined && status.repTypeTag !== site) {
+    notes.push(
+      `its dlpnext:rep-type tag says ${JSON.stringify(status.repTypeTag)}`,
+    );
+  }
+  return notes.length > 0 ? `${site} (${notes.join("; ")})` : site;
 }
 
 /** Whether `--yes` was passed, refusing it outside CI. */

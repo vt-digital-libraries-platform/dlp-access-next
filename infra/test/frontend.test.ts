@@ -3080,6 +3080,8 @@ describe("frontendDestroy", () => {
 });
 
 describe("frontendStatus", () => {
+  const commit = "0123abcdef0123456789abcdef0123456789abcd";
+  const imageUri = `${awsAccountId}.dkr.ecr.us-east-1.amazonaws.com/dlpnext:${commit}`;
   const userPoolId = "us-east-1_AbCdEfGhI";
   const environmentArn = `arn:aws:elasticbeanstalk:us-east-1:${awsAccountId}:environment/dlpnext/dlpnext-whunter-feature`;
   const endpoint = "dlpnext-whunter-feature.us-east-1.elasticbeanstalk.com";
@@ -3095,6 +3097,11 @@ describe("frontendStatus", () => {
       "dlpnext:backend-env": "pre-production",
     } as Record<string, string>,
     environmentStatus = "Ready",
+    platform = SOLUTION_STACK as string | null,
+    versionLabel = "whunter-feature-0123abc" as string | null,
+    versionDescription = `Docker image ${commit} of whunter/feature` as
+      string | null,
+    variables = { REP_TYPE: "iawa" } as Record<string, string>,
   } = {}) {
     const json = (value: unknown) => JSON.stringify(value);
     const run = fakeRunner(({ executable, args }) => {
@@ -3115,10 +3122,26 @@ describe("frontendStatus", () => {
                     CNAME: endpoint,
                     Status: environmentStatus,
                     Health: "Green",
-                    VersionLabel: "whunter-feature-0123abc",
+                    SolutionStackName: platform ?? undefined,
+                    VersionLabel: versionLabel ?? undefined,
                   },
                 ]
               : [],
+          });
+        case "elasticbeanstalk describe-application-versions":
+          expect(args).toEqual(
+            expect.arrayContaining(["--version-labels", versionLabel]),
+          );
+          return json({
+            ApplicationVersions:
+              versionDescription === null
+                ? []
+                : [
+                    {
+                      VersionLabel: versionLabel,
+                      Description: versionDescription,
+                    },
+                  ],
           });
         case "elasticbeanstalk list-tags-for-resource":
           return json({
@@ -3142,6 +3165,9 @@ describe("frontendStatus", () => {
                   setting(env, "COGNITO_ISSUER", issuer),
                   setting(env, "COGNITO_CLIENT_ID", "frontendclient"),
                   setting(env, "COGNITO_IDENTITY_PROVIDER", "VTGateway"),
+                  ...Object.entries(variables).map(([name, value]) =>
+                    setting(env, name, value),
+                  ),
                   setting(
                     "aws:elasticbeanstalk:application:environmentsecrets",
                     "COGNITO_CLIENT_SECRET",
@@ -3167,7 +3193,7 @@ describe("frontendStatus", () => {
     const output: string[] = [];
     const runnerOptions: RunnerOptions[] = [];
     const io: FrontendIO = {
-      alert: (text) => text,
+      alert: (text) => `<alert>${text}</alert>`,
       runner: (options) => {
         runnerOptions.push(options);
         return run;
@@ -3270,5 +3296,151 @@ describe("frontendStatus", () => {
     await frontendStatus([], io);
 
     expect(output.join("\n")).toContain("whunter_feature");
+  });
+  /** The value of the status row labelled `label`. */
+  function row(output: string[], label: string): string | undefined {
+    const line = output
+      .join("\n")
+      .split("\n")
+      .find((text) => text.trimStart().startsWith(`${label}  `));
+    return line?.trimStart().slice(label.length).trim();
+  }
+
+  test("prints the running image, its commit and the platform, with no warning", async () => {
+    const { io, output, run } = setup();
+
+    expect(await frontendStatus([], io)).toBe(0);
+
+    expect(row(output, "Image")).toBe(imageUri);
+    expect(row(output, "Commit")).toBe(commit);
+    expect(row(output, "Platform")).toBe(SOLUTION_STACK);
+    expect(output.join("\n")).not.toContain("<alert>");
+    expect(
+      run.commands.find(
+        ({ args }) => args[1] === "describe-application-versions",
+      )?.args,
+    ).toEqual(
+      expect.arrayContaining([
+        "--application-name",
+        "dlpnext",
+        "--version-labels",
+        "whunter-feature-0123abc",
+      ]),
+    );
+  });
+
+  test("warns about a frontend still on the Node.js platform, with destroy-and-redeploy guidance", async () => {
+    const nodePlatform = "64bit Amazon Linux 2023 v6.12.3 running Node.js 24";
+    const { io, output } = setup({
+      platform: nodePlatform,
+      versionDescription: "Source bundle of whunter/feature",
+    });
+
+    expect(await frontendStatus([], io)).toBe(0);
+
+    expect(row(output, "Platform")).toBe(nodePlatform);
+    expect(row(output, "Image")).toMatch(/not a container image/);
+    expect(row(output, "Commit")).toBe("unknown");
+    expect(output.join("\n")).toMatch(
+      new RegExp(
+        [
+          "<alert>",
+          'dlpnext-whunter-feature runs on "64bit Amazon Linux 2023 v6\\.12\\.3 running Node\\.js 24", not Docker on 64bit Amazon Linux 2023',
+          "npm run frontend:destroy -- --backend-env pre-production --branch whunter/feature",
+          "npm run frontend:deploy -- --backend-env pre-production --branch whunter/feature",
+          "stays the same; its Cognito client ID changes",
+          "</alert>",
+        ].join(".*"),
+        "s",
+      ),
+    );
+  });
+
+  test("prints REP_TYPE from the environment", async () => {
+    const { io, output } = setup({
+      tags: {
+        "dlpnext:branch": "whunter/feature",
+        "dlpnext:backend-env": "pre-production",
+        "dlpnext:rep-type": "iawa",
+      },
+    });
+
+    await frontendStatus([], io);
+
+    expect(row(output, "Site (REP_TYPE)")).toBe("iawa");
+  });
+
+  test("points out a dlpnext:rep-type tag that disagrees with REP_TYPE", async () => {
+    const { io, output } = setup({
+      tags: {
+        "dlpnext:branch": "whunter/feature",
+        "dlpnext:backend-env": "pre-production",
+        "dlpnext:rep-type": "swva",
+      },
+    });
+
+    await frontendStatus([], io);
+
+    expect(row(output, "Site (REP_TYPE)")).toBe(
+      'iawa (its dlpnext:rep-type tag says "swva")',
+    );
+  });
+
+  test("a frontend with a tag but no REP_TYPE serves the app's default", async () => {
+    const { io, output } = setup({
+      variables: {},
+      tags: {
+        "dlpnext:branch": "whunter/feature",
+        "dlpnext:backend-env": "pre-production",
+        "dlpnext:rep-type": "iawa",
+      },
+    });
+
+    await frontendStatus([], io);
+
+    expect(row(output, "Site (REP_TYPE)")).toBe(
+      'federated (REP_TYPE is unset, so the app uses its default; its dlpnext:rep-type tag says "iawa")',
+    );
+  });
+
+  test("a frontend created before --rep-type serves the app's default", async () => {
+    const { io, output } = setup({ variables: {} });
+
+    await frontendStatus([], io);
+
+    expect(row(output, "Site (REP_TYPE)")).toBe(
+      "federated (REP_TYPE is unset, so the app uses its default)",
+    );
+  });
+
+  test("an older environment, missing these values, still prints its status", async () => {
+    const { io, output, run } = setup({
+      platform: null,
+      versionLabel: null,
+      variables: {},
+      tags: {},
+    });
+
+    expect(await frontendStatus([], io)).toBe(0);
+
+    expect(row(output, "Image")).toBe("none: no version is running");
+    expect(row(output, "Commit")).toBe("unknown");
+    expect(row(output, "Platform")).toBe("unknown");
+    expect(row(output, "Backend env")).toBe("(no tag)");
+    expect(row(output, "Site (REP_TYPE)")).toMatch(/^federated /);
+    expect(run.commands.map(({ args }) => args[1])).not.toContain(
+      "describe-application-versions",
+    );
+  });
+
+  test("a running version the application no longer lists has an unknown image", async () => {
+    const { io, output } = setup({ versionDescription: null });
+
+    expect(await frontendStatus([], io)).toBe(0);
+
+    expect(row(output, "Image")).toBe(
+      "unknown: the application has no version whunter-feature-0123abc",
+    );
+    expect(row(output, "Commit")).toBe("unknown");
   });
 });
