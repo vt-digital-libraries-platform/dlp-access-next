@@ -5,10 +5,10 @@ const SEARCH_COLLECTION_ITEMS = /* GraphQL */ `
   query SearchCollectionItems(
     $parent_id: String!
     $limit: Int
-    $sort: [SearchableArchiveSortInput]
+    $sort: SearchableArchiveSortInput
     $nextToken: String
   ) {
-    searchArchives(
+    fulltextArchives(
       filter: { heirarchy_path: { eq: $parent_id }, visibility: { eq: true } }
       sort: $sort
       limit: $limit
@@ -67,13 +67,13 @@ export async function getCollectionItems(
   }: { limit?: number; sort?: SortOption; nextToken?: string | null } = {}
 ): Promise<ArchivePage> {
   try {
-    const data = await graphqlRequest<{ searchArchives: ArchivePage }>(SEARCH_COLLECTION_ITEMS, {
+    const data = await graphqlRequest<{ fulltextArchives: ArchivePage }>(SEARCH_COLLECTION_ITEMS, {
       parent_id: collectionId,
       limit,
-      sort: [sort],
+      sort,
       nextToken,
     });
-    return data.searchArchives;
+    return data.fulltextArchives;
   } catch (error) {
     console.error(`Error fetching collection items for: ${collectionId}`, error);
     return { items: [], total: 0, nextToken: null };

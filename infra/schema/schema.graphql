@@ -10,11 +10,10 @@
 #
 # Scope: read-only (Query only), covering every @model type from the source
 # schema except Collectionmap. There is no Collectionmap table or
-# getCollectionmap query. A collection's "Collection organization" tree is to
-# be built by the app from the collections whose heirarchy_path holds its
+# getCollectionmap query. The app builds a collection's "Collection
+# organization" tree from the collections whose heirarchy_path holds its
 # top-level collection's id (one fulltextCollections search), so it can't go
-# stale the way a stored map does (decided in docs/tickets/11; the app still
-# reads the legacy API's getCollectionmap until ticket 12).
+# stale the way a stored map does (decided in docs/tickets/11).
 # Collection.collectionmap_id is still served, but nothing here resolves it.
 #
 # Archive and Collection are also searchable through fulltextArchives /

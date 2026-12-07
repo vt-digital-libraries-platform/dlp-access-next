@@ -15,7 +15,6 @@ const SITE_BY_SITE_ID = /* GraphQL */ `
         contact
         homePage
         browseCollections
-        updatedAt
       }
     }
   }
@@ -32,7 +31,6 @@ export type Site = {
   contact: string[]; // list of JSON text
   homePage: string | null; // JSON text
   browseCollections: string | null; // JSON text
-  updatedAt: string;
 };
 
 /**

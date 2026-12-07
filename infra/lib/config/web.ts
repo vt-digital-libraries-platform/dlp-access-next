@@ -159,17 +159,17 @@ export function checkCertificateArn(
 export const FRONTEND_SECRET_PREFIX = "dlpnext/";
 
 /**
- * The account's JSON secret of the app's settings for the legacy APIs, made
- * by hand outside CDK. Every frontend gets each of `APP_SETTINGS_KEYS` from
- * it as an environment variable of the same name. It is under
- * `FRONTEND_SECRET_PREFIX`, so the backend's instance role can read it.
+ * The account's JSON secret of the app's settings for the APIs outside the
+ * backend (rights statements, feedback), made by hand outside CDK. Every
+ * frontend gets each of `APP_SETTINGS_KEYS` from it as an environment variable
+ * of the same name. It is under `FRONTEND_SECRET_PREFIX`, so the backend's
+ * instance role can read it. The data pages read the backend's own API
+ * (`APPSYNC_API_URL`), not this secret.
  */
 export const APP_SETTINGS_SECRET = `${FRONTEND_SECRET_PREFIX}app-settings`;
 
 /** The keys `APP_SETTINGS_SECRET` must hold, each an environment variable the app reads. */
 export const APP_SETTINGS_KEYS = [
-  "AWS_APPSYNC_GRAPHQL_ENDPOINT",
-  "AWS_APPSYNC_API_KEY",
   "RIGHTS_APPSYNC_GRAPHQL_ENDPOINT",
   "RIGHTS_APPSYNC_API_KEY",
   "FEEDBACK_API_ENDPOINT",

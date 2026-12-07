@@ -278,7 +278,11 @@ describe("frontendDeploy", () => {
   const imageUri = `${registry}/dlpnext:${commit}`;
   const loginPassword = "ecr-login-password";
   const appSettingsArn = `arn:aws:secretsmanager:us-east-1:${awsAccountId}:secret:dlpnext/app-settings-XyZ123`;
-  /** The five keys of the account's app-settings secret, with fake values. */
+  /**
+   * The account's app-settings secret, with fake values: its three keys, plus
+   * the two legacy keys the app no longer reads, which stay in the real secret
+   * until they're removed by hand.
+   */
   const APP_SETTINGS = {
     AWS_APPSYNC_GRAPHQL_ENDPOINT: "https://legacy.example/graphql",
     AWS_APPSYNC_API_KEY: "da2-legacy-api-key",
@@ -1583,8 +1587,6 @@ describe("frontendDeploy", () => {
           Value: secretArn,
         },
         ...[
-          "AWS_APPSYNC_GRAPHQL_ENDPOINT",
-          "AWS_APPSYNC_API_KEY",
           "RIGHTS_APPSYNC_GRAPHQL_ENDPOINT",
           "RIGHTS_APPSYNC_API_KEY",
           "FEEDBACK_API_ENDPOINT",
@@ -1778,7 +1780,7 @@ describe("frontendDeploy", () => {
         await expect(
           frontendDeploy(["--backend-env", "dev"], undefined, io),
         ).rejects.toThrow(
-          /The app-settings secret dlpnext\/app-settings doesn't exist\. Create it by hand .* AWS_APPSYNC_GRAPHQL_ENDPOINT, AWS_APPSYNC_API_KEY, RIGHTS_APPSYNC_GRAPHQL_ENDPOINT, RIGHTS_APPSYNC_API_KEY, FEEDBACK_API_ENDPOINT/,
+          /The app-settings secret dlpnext\/app-settings doesn't exist\. Create it by hand .* keys RIGHTS_APPSYNC_GRAPHQL_ENDPOINT, RIGHTS_APPSYNC_API_KEY, FEEDBACK_API_ENDPOINT/,
         );
         expect(writes(run.commands)).toEqual([]);
         expect(imageCommands(run.commands)).toEqual([]);
@@ -1788,14 +1790,14 @@ describe("frontendDeploy", () => {
         const { run, io } = setup({
           appSettings: JSON.stringify({
             ...APP_SETTINGS,
-            AWS_APPSYNC_API_KEY: undefined,
+            RIGHTS_APPSYNC_API_KEY: undefined,
           }),
         });
 
         await expect(
           frontendDeploy(["--backend-env", "dev"], undefined, io),
         ).rejects.toThrow(
-          "The app-settings secret dlpnext/app-settings has no AWS_APPSYNC_API_KEY key.",
+          "The app-settings secret dlpnext/app-settings has no RIGHTS_APPSYNC_API_KEY key.",
         );
         expect(writes(run.commands)).toEqual([]);
       });
@@ -1803,14 +1805,14 @@ describe("frontendDeploy", () => {
       test("names every missing key", async () => {
         const { run, io } = setup({
           appSettings: JSON.stringify({
-            AWS_APPSYNC_GRAPHQL_ENDPOINT: "https://legacy.example/graphql",
+            RIGHTS_APPSYNC_GRAPHQL_ENDPOINT: "https://rights.example/graphql",
           }),
         });
 
         await expect(
           frontendDeploy(["--backend-env", "dev"], undefined, io),
         ).rejects.toThrow(
-          "has no AWS_APPSYNC_API_KEY, RIGHTS_APPSYNC_GRAPHQL_ENDPOINT, RIGHTS_APPSYNC_API_KEY, FEEDBACK_API_ENDPOINT keys.",
+          "has no RIGHTS_APPSYNC_API_KEY, FEEDBACK_API_ENDPOINT keys.",
         );
         expect(writes(run.commands)).toEqual([]);
       });
@@ -1819,7 +1821,7 @@ describe("frontendDeploy", () => {
         const { run, io } = setup({
           appSettings: JSON.stringify({
             ...APP_SETTINGS,
-            AWS_APPSYNC_API_KEY: "",
+            RIGHTS_APPSYNC_API_KEY: "",
             FEEDBACK_API_ENDPOINT: null,
           }),
         });
@@ -1827,7 +1829,7 @@ describe("frontendDeploy", () => {
         await expect(
           frontendDeploy(["--backend-env", "dev"], undefined, io),
         ).rejects.toThrow(
-          "The app-settings secret dlpnext/app-settings has an empty or non-string value for AWS_APPSYNC_API_KEY, FEEDBACK_API_ENDPOINT.",
+          "The app-settings secret dlpnext/app-settings has an empty or non-string value for RIGHTS_APPSYNC_API_KEY, FEEDBACK_API_ENDPOINT.",
         );
         expect(writes(run.commands)).toEqual([]);
       });

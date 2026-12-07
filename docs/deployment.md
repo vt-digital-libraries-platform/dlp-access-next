@@ -76,12 +76,10 @@ Notes:
 
 ## App settings secret (once per account)
 
-Every frontend reads the legacy AppSync API, the rights-statements API and the feedback API with settings from one JSON secret per account, `dlpnext/app-settings`, in `us-east-1`. It is made by hand, outside CDK, like the user pool. `npm run dev:aws` reads the same secret. It holds five keys, each the name of the environment variable the app reads (see the README):
+Every frontend reads its backend's AppSync API at `APPSYNC_API_URL`, which `frontend:deploy` sets from `--backend-env`, signing requests with the instance role. It reads the APIs outside the backend, for rights statements and feedback, with settings from one JSON secret per account, `dlpnext/app-settings`, in `us-east-1`. It is made by hand, outside CDK, like the user pool. `npm run dev:aws` reads the same secret. It holds three keys, each the name of the environment variable the app reads (see the README):
 
 ```json
 {
-  "AWS_APPSYNC_GRAPHQL_ENDPOINT": "https://….appsync-api.us-east-1.amazonaws.com/graphql",
-  "AWS_APPSYNC_API_KEY": "…",
   "RIGHTS_APPSYNC_GRAPHQL_ENDPOINT": "https://….appsync-api.us-east-1.amazonaws.com/graphql",
   "RIGHTS_APPSYNC_API_KEY": "…",
   "FEEDBACK_API_ENDPOINT": "https://…"
@@ -100,8 +98,8 @@ rm app-settings.json
 Notes:
 
 - **A new frontend gets each key as an environment secret** (`aws:elasticbeanstalk:application:environmentsecrets`), referenced as `<secret ARN>:<key>`. The values never appear in the environment's configuration, only the reference. Beanstalk reads them with the instance role, whose grant on `dlpnext/*` already covers the secret. Extracting a JSON key needs a platform version released on or after 13 January 2026; new frontends get the newest.
-- **`frontend:deploy` refuses to create a frontend**, before changing anything, if the secret doesn't exist, isn't a JSON object, lacks any of the five keys, or has an empty or non-string value for one. The error names the secret or the missing keys, never a value.
-- **Not yet confirmed on a real instance: that the Docker platform passes environment secrets into the app's container.** The AWS docs don't say. A frontend whose item and collection pages show data has them, since the app reads these only from its environment. To check directly on the instance: `sudo docker exec $(sudo docker ps -q) printenv | cut -d= -f1` lists the variable names, without their values.
+- **`frontend:deploy` refuses to create a frontend**, before changing anything, if the secret doesn't exist, isn't a JSON object, lacks any of the three keys, or has an empty or non-string value for one. The error names the secret or the missing keys, never a value.
+- **Not yet confirmed on a real instance: that the Docker platform passes environment secrets into the app's container.** The AWS docs don't say. A frontend whose item pages show a rights statement has them, since the app reads these only from its environment. To check directly on the instance: `sudo docker exec $(sudo docker ps -q) printenv | cut -d= -f1` lists the variable names, without their values.
 - **The references are set only when a frontend is created.** A redeploy doesn't read the secret or change them, like the other creation-time settings. Adding a key the app needs later means adding it to every existing frontend with `update-environment --option-settings` (below), or recreating them.
 - **Beanstalk reads the values only when an instance starts.** After changing a value in the secret, refresh each frontend that should see it. Restarting the app server is enough and doesn't replace instances:
 
@@ -113,12 +111,13 @@ Notes:
 
   An `update-environment`, such as the next `frontend:deploy`, also refreshes them. Until then, instances keep the old values, and an instance added by scaling or replacement gets the new ones.
 
-- **A frontend created before the references existed** has no data. Recreate it (`frontend:destroy`, then `frontend:deploy`; its Cognito client ID changes), or add the references to it, which keeps its client:
+- **The secret no longer needs `AWS_APPSYNC_GRAPHQL_ENDPOINT` or `AWS_APPSYNC_API_KEY`** (the legacy AppSync API). Frontends created before ticket 12 have them as environment secrets; the app now ignores them and reads `APPSYNC_API_URL`, which they were also given at creation, so they read their backend after their next `frontend:deploy` without being recreated. No migration is needed. Once every frontend has been recreated, remove the two keys from the secret in each account by hand (`get-secret-value`, edit the JSON, `put-secret-value` as above): an environment still referencing a key the secret no longer has can fail to start an instance.
+- **A frontend created before the references existed** has no rights statements or feedback form. Recreate it (`frontend:destroy`, then `frontend:deploy`; its Cognito client ID changes), or add the references to it, which keeps its client:
 
   ```bash
   ARN=$(aws secretsmanager describe-secret --region us-east-1 --secret-id dlpnext/app-settings --query ARN --output text)
   aws elasticbeanstalk update-environment --region us-east-1 --environment-name dlpnext-<slug> \
-    --option-settings $(for key in AWS_APPSYNC_GRAPHQL_ENDPOINT AWS_APPSYNC_API_KEY RIGHTS_APPSYNC_GRAPHQL_ENDPOINT RIGHTS_APPSYNC_API_KEY FEEDBACK_API_ENDPOINT; do
+    --option-settings $(for key in RIGHTS_APPSYNC_GRAPHQL_ENDPOINT RIGHTS_APPSYNC_API_KEY FEEDBACK_API_ENDPOINT; do
       printf 'Namespace=aws:elasticbeanstalk:application:environmentsecrets,OptionName=%s,Value=%s:%s ' "$key" "$ARN" "$key"; done)
   ```
 
@@ -166,7 +165,7 @@ Notes:
 - The certificate defaults to the stored wildcard certificate for `*.dlp-access-dev.dlp.cloud.lib.vt.edu`. Pass `--certificate <ACM certificate ARN>` only to use a different one, which must be in the same account and region.
 - Add `--production` for a production-sized instance.
 - `--rep-type <site>` picks the site the frontend serves, such as `iawa`; it defaults to `federated`. One image serves any site: the value becomes the environment's `REP_TYPE` variable and its `dlpnext:rep-type` tag, and the plan shows it before the prompt. It is lowercased, as the app reads it, and may only have letters, digits and `_ . -`, at most 64 characters.
-- **Before creating the frontend, and before anything changes, it checks the account's [`dlpnext/app-settings` secret](#app-settings-secret-once-per-account)** has all five keys, and refuses, naming the secret or the missing keys, if not. The environment gets each key as an environment secret.
+- **Before creating the frontend, and before anything changes, it checks the account's [`dlpnext/app-settings` secret](#app-settings-secret-once-per-account)** has all three keys, and refuses, naming the secret or the missing keys, if not. The environment gets each key as an environment secret.
 - The frontend creates its own Cognito app client on the environment's pool. The provider named by the backend's `identity-provider` must exist on the pool, or creating the client fails.
 - A new environment is created on the newest version of the Docker on Amazon Linux 2023 platform branch.
 - It waits for the new environment, then points the branch's domain name at it. `npm run frontend:status` prints the URL, sign-in settings and [what it is running](#see-what-a-frontend-is-running) afterwards.

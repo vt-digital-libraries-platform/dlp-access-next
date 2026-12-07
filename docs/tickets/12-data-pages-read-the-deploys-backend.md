@@ -13,12 +13,22 @@ Found on 2026-12-07: `/item/61aa0714` on `local-eb-deploy` shows 404. The item i
 
 **Blocked by:** 11
 
-**Status:** ready-for-agent
+**Status:** implemented and checked locally against `dev`; the two deployed-frontend boxes are still open (see Verification)
 
-- [ ] No fetch function reads `AWS_APPSYNC_GRAPHQL_ENDPOINT` or `AWS_APPSYNC_API_KEY`; both are gone from `src/`, the preflight and the docs
-- [ ] Data pages call `APPSYNC_API_URL` with SigV4 signing; the rights statements still come from their own API
-- [ ] A failed AppSync request shows the error page, not a 404; a missing item or collection still shows 404
-- [ ] `npm run dev:aws` reads the chosen backend's API and the app loads data
-- [ ] Tests updated for the new queries, the preflight's three keys and the error handling
+- [x] No fetch function reads `AWS_APPSYNC_GRAPHQL_ENDPOINT` or `AWS_APPSYNC_API_KEY`; both are gone from `src/`, the preflight and the docs
+- [x] Data pages call `APPSYNC_API_URL` with SigV4 signing; the rights statements still come from their own API
+- [x] A failed AppSync request shows the error page, not a 404; a missing item or collection still shows 404
+- [x] `npm run dev:aws` reads the chosen backend's API and the app loads data
+- [x] Tests updated for the new queries, the preflight's three keys and the error handling
 - [ ] A frontend deployed with `--backend-env dev` shows `/item/61aa0714` ("Topical Outline for Philadelphia Speech, undated") and a collection page with its tree
 - [ ] An existing frontend redeployed with this code reads its backend without being recreated
+
+## Verification (2026-12-07)
+
+- **One client:** `src/app/_utils/fetchUtils/graphqlRequest.ts` SigV4-signs requests to `APPSYNC_API_URL` (read per request), or, with `endpoint` and `apiKey`, calls that API with its key (rights statements, cached a day). `src/lib/appsync.ts` is gone; the example pages use the same client.
+- **Tests:** the app now has `npm test` (vitest): the client (signing, API-key option, per-request URL, error messages) and `getItemDetails`, `getCollectionDetails`, `getCollectionMap`, `getCollectionItems` (queries, filters, the tree, null vs throw). `infra` tests check the preflight's three keys, with the two legacy keys still in the fake secret, and that only three references are set.
+- **Backend schema fixes found on the way:** the backend's `fulltext*` `sort` takes one `Searchable*SortInput`, not a list. `Archive`, `Collection` and `Site` have no `updatedAt` (nothing used it), and `MetadataField` has no `isSystemGenerated`, `isSIPRequired`, `isFacetRequired`. Nor does `MetadataField-dlpnext-dev` (all 58 items checked), so the Metadata Guide's markers and their filters show nothing until the backend has that data. `custom_key` is matched with `eq`, as 11 found.
+- **`npm run dev:aws` (default `dev`), signed as `vtdlp-whunter-workload`:** `/item/61aa0714` shows "Topical Outline for Philadelphia Speech, undated". `/collection/6997b595` (Christiansburg) shows its 360 items and a 13-entry tree (the top level and its 12 sub-collections, as in 11). `/collection/69773af0` (William Smith, a sub-collection) shows the same tree. `/item/zzzzzzzz` gives 404.
+- **Errors:** with `APPSYNC_API_URL` pointing at a wrong path, `/item/61aa0714` and `/collection/6997b595` give 500 (the error page), and the log has `Couldn't fetch item 61aa0714` caused by `AppSync request failed: HTTP 404: … UnknownOperationException`.
+- **Rights statements don't load, for a reason outside this ticket:** the `RIGHTS_APPSYNC_GRAPHQL_ENDPOINT` in `dlpnext/app-settings` doesn't resolve (`getaddrinfo ENOTFOUND jgerkru5gjblnabin6oghb5crm.appsync-api…`), so the item page shows the rights URI without its statement. Point the secret at a live rights API.
+- **Not done:** deploying a frontend with `--backend-env dev`, and redeploying an existing one, to check the last two boxes. Both deploy to AWS, so they wait for a go-ahead.

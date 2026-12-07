@@ -46,22 +46,21 @@ Locally, put Cognito config in `.env.local` (git-ignored)
 | `COGNITO_IDENTITY_PROVIDER` | The identity provider on the user pool to sign in through, such as `VT-SSO-OIDC`; sign-in goes straight to it. Without it, managed login shows whatever the app client allows. |
 | `APP_BASE_URL`              | Optional. The app's public origin, when it differs from the one the server sees (behind a proxy). Defaults to the request's origin.                                            |
 
-Data pages read the legacy AppSync API and the site's settings from these variables. They're read on the server when a request arrives, never built into the app, so one build serves any backend or site:
+Data pages read the backend's AppSync API, the other APIs and the site's settings from these variables. They're read on the server when a request arrives, never built into the app, so one build serves any backend or site:
 
-| Variable                          | Value                                                                                                                              |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `AWS_APPSYNC_GRAPHQL_ENDPOINT`    | The legacy AppSync API's GraphQL URL.                                                                                              |
-| `AWS_APPSYNC_API_KEY`             | Its API key.                                                                                                                       |
-| `RIGHTS_APPSYNC_GRAPHQL_ENDPOINT` | The rights-statements AppSync API's GraphQL URL.                                                                                   |
-| `RIGHTS_APPSYNC_API_KEY`          | Its API key.                                                                                                                       |
-| `FEEDBACK_API_ENDPOINT`           | The feedback API's base URL; the feedback form posts to `<url>/submit`.                                                            |
-| `REP_TYPE`                        | Optional. The site to serve, such as `iawa`. Defaults to `federated`. Deployed frontends get it from `frontend:deploy --rep-type`. |
+| Variable                          | Value                                                                                                                                                                                                    |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APPSYNC_API_URL`                 | The backend's AppSync GraphQL URL (its Api stack's `GraphQLApiUrl`). Requests are SigV4-signed with the server's AWS credentials. Deployed frontends get it from `frontend:deploy --backend-env`.          |
+| `RIGHTS_APPSYNC_GRAPHQL_ENDPOINT` | The rights-statements AppSync API's GraphQL URL.                                                                                                                                                         |
+| `RIGHTS_APPSYNC_API_KEY`          | Its API key.                                                                                                                                                                                             |
+| `FEEDBACK_API_ENDPOINT`           | The feedback API's base URL; the feedback form posts to `<url>/submit`.                                                                                                                                  |
+| `REP_TYPE`                        | Optional. The site to serve, such as `iawa`. Defaults to `federated`. Deployed frontends get it from `frontend:deploy --rep-type`.                                                                        |
 
-`npm run dev:aws` starts `next dev` with all but `REP_TYPE` loaded from the account's `dlpnext/app-settings` secret (a JSON object with those keys, made by hand outside CDK, like the user pool). It needs the AWS CLI, logged in to the account. Deployed frontends get the same keys from that secret as Beanstalk environment secrets; see [App settings secret](docs/deployment.md#app-settings-secret-once-per-account) for creating it and refreshing a frontend after a value changes.
+`npm run dev:aws` starts `next dev` against a backend: `npm run dev:aws` reads `dev`, `npm run dev:aws -- f-<slug>` another. It sets `APPSYNC_API_URL` from the backend's SSM parameter `/dlp-access-next/<env>/graphql-api-url`, and the other keys from the account's `dlpnext/app-settings` secret (a JSON object with those keys, made by hand outside CDK, like the user pool). It needs the AWS CLI, logged in to the account; requests to the backend are signed with your own credentials, so they need `appsync:GraphQL` on its API. Deployed frontends get the same keys from that secret as Beanstalk environment secrets; see [App settings secret](docs/deployment.md#app-settings-secret-once-per-account) for creating it and refreshing a frontend after a value changes.
 
 A frontend's app client already allows `http://localhost:3000`, and `npm run frontend:status` (in `infra/`) prints its issuer, client ID and where its secret is. Any other app client needs `<origin>/authorize` as an allowed callback URL, `<origin>/` as an allowed sign-out URL, and the `openid` and `email` scopes. Cognito only accepts `http` callback URLs for `localhost`.
 
-Other checks: `npm run build`, `npm run lint`, `npx tsc --noEmit`.
+Other checks: `npm test`, `npm run build`, `npm run lint`, `npm run typecheck`.
 
 ### In a container
 

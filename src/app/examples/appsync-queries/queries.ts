@@ -1,4 +1,4 @@
-import { graphqlRequest, type Connection } from "@/lib/appsync";
+import { graphqlRequest, type Connection } from "@/app/_utils/fetchUtils/graphqlRequest";
 
 // Mirrors the subset of fields used from infra/schema/schema.graphql.
 export interface ArchiveSummary {
