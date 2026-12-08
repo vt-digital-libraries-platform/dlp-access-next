@@ -38,6 +38,11 @@ export interface FrontendIO {
   readonly log: (text: string) => void;
   /** Highlights a warning, e.g. bold red on a terminal. */
   readonly alert: (text: string) => string;
+  /**
+   * Records a result for whatever runs the command, e.g. a GitHub Actions
+   * step output. `frontend:deploy` sets `app-url` once the frontend is deployed.
+   */
+  readonly setOutput?: (name: string, value: string) => void;
 }
 
 /**
@@ -111,6 +116,7 @@ export async function frontendDeploy(
   }
 
   deployFrontend(plan, image, run, io.log);
+  io.setOutput?.("app-url", plan.appUrl);
   return 0;
 }
 

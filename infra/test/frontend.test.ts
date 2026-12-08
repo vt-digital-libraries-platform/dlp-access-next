@@ -709,6 +709,7 @@ describe("frontendDeploy", () => {
     const runnerOptions: RunnerOptions[] = [];
     const questions: string[] = [];
     const output: string[] = [];
+    const stepOutputs: Record<string, string> = {};
     const io: { -readonly [K in keyof FrontendIO]: FrontendIO[K] } = {
       alert: (text) => text,
       runner: (options) => {
@@ -720,6 +721,9 @@ describe("frontendDeploy", () => {
         return answer;
       },
       log: (text) => output.push(text),
+      setOutput: (name, value) => {
+        stepOutputs[name] = value;
+      },
     };
     return {
       run,
@@ -727,6 +731,7 @@ describe("frontendDeploy", () => {
       runnerOptions,
       questions,
       output,
+      stepOutputs,
       secretStrings,
       loginInputs,
       streamed,
@@ -851,6 +856,40 @@ describe("frontendDeploy", () => {
           DeleteSourceFromS3: true,
         },
       },
+    });
+  });
+
+  describe("the app-url output, for CI", () => {
+    test.each([
+      ["a first deploy", {}],
+      ["a redeploy", { appExists: true, environmentExists: true }],
+    ])(
+      "%s reports the branch slug's URL",
+      async (_, options) => {
+        const { io, stepOutputs } = setup({
+          ...options,
+          branch: "PR/Fix_Search",
+          tags: { "dlpnext:branch": "PR/Fix_Search", "dlpnext:backend-env": "dev" },
+        });
+
+        expect(
+          await frontendDeploy(["--backend-env", "dev"], undefined, io),
+        ).toBe(0);
+
+        expect(stepOutputs).toEqual({
+          "app-url": "https://pr-fix-search.dlp-access-dev.dlp.cloud.lib.vt.edu",
+        });
+      },
+    );
+
+    test("isn't reported when the deploy is declined", async () => {
+      const { io, stepOutputs } = setup({ answer: "no" });
+
+      expect(
+        await frontendDeploy(["--backend-env", "dev"], undefined, io),
+      ).toBe(1);
+
+      expect(stepOutputs).toEqual({});
     });
   });
 

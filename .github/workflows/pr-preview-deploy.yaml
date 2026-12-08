@@ -1,49 +1,61 @@
 name: "PR preview deployment"
+# A PR preview is the PR branch's ordinary frontend, deployed against the dev
+# backend with the same command people run locally (docs/deployment.md).
 on:
   pull_request:
     types: [synchronize, labeled]
 
 env:
   AWS_REGION: us-east-1
-  AWS_ACCOUNT_ID: ${{secrets.AWS_ACCOUNT_ID}}
-  AWS_ROLE_ARN: ${{secrets.AWS_ROLE_ARN}}
-  ECR_REPO: dlp-access-next/dev
-  EB_APP: dlp-access-next
-  EB_ENV: pr-${{ github.event.pull_request.number }}-preview-dlp-access-next
-  EB_S3_BUCKET: ${{secrets.EB_S3_BUCKET}}
-  EB_CONFIG_TEMPLATE: dev-env-sc
-  COMMIT_HASH: ""
+  AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+  HEAD_REF: ${{ github.event.pull_request.head.ref }}
+
 permissions:
   id-token: write
   pull-requests: write
   contents: read
 
+# One deploy or destroy at a time per branch; a running deploy is never cut off.
+concurrency:
+  group: pr-preview-${{ github.event.pull_request.head.ref }}
+  cancel-in-progress: false
+
 jobs:
   deploy-preview:
+    # Only branches of this repository: a fork's branch could share a slug
+    # with one of ours, and fork PRs get no AWS credentials anyway.
     if: >
-      (github.event.action == 'labeled' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.event.action == 'labeled' &&
       github.event.label.name == 'Deploy preview') ||
       (github.event.action != 'labeled' &&
-      contains(github.event.pull_request.labels.*.name, 'Deploy preview'))
+      contains(github.event.pull_request.labels.*.name, 'Deploy preview')))
     runs-on: ubuntu-latest
     steps:
+      # The PR head, not the merge commit: the branch's frontend runs the
+      # branch's commit. Checking out a SHA leaves HEAD detached, which
+      # --branch requires.
       - name: Git clone repository
         uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
 
-      - name: Set commit hash
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            SHA="${{ github.event.pull_request.head.sha }}"
-          else
-            SHA="${{ github.sha }}"
-          fi
-          echo "COMMIT_HASH=${SHA::7}" >> $GITHUB_ENV
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: infra/package-lock.json
+
+      - name: Install the deploy tooling
+        working-directory: infra
+        run: npm ci
 
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v5.1.0
         with:
-          aws-region: ${{env.AWS_REGION}}
-          role-to-assume: ${{env.AWS_ROLE_ARN}}
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
           role-session-name: GHActions_dlp-access-next-${{ github.run_id }}
 
       - name: Verify AWS identity
@@ -233,9 +245,15 @@ jobs:
             --change-batch "$CHANGE_BATCH"
           echo "CNAME_RECORD=${CNAME_RECORD}" >> $GITHUB_OUTPUT
           echo "CNAME record created: https://${CNAME_RECORD}"
-
       - uses: marocchino/sticky-pull-request-comment@v2
         with:
           header: preview-status
           message: |
-            Preview generated at https://${{steps.create-cname-record.outputs.CNAME_RECORD}}
+            Preview of ${{ github.event.pull_request.head.sha }} deployed at ${{ steps.deploy.outputs.app-url }}
+
+      - uses: marocchino/sticky-pull-request-comment@v2
+        if: failure()
+        with:
+          header: preview-status
+          message: |
+            Preview deploy of ${{ github.event.pull_request.head.sha }} failed: see ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
