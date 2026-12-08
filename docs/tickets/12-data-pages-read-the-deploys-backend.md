@@ -13,7 +13,7 @@ Found on 2026-12-07: `/item/61aa0714` on `local-eb-deploy` shows 404. The item i
 
 **Blocked by:** 11
 
-**Status:** done except the last box (an existing frontend redeployed with this code); see Verification
+**Status:** done (all boxes verified on `dev`; see Verification)
 
 - [x] No fetch function reads `AWS_APPSYNC_GRAPHQL_ENDPOINT` or `AWS_APPSYNC_API_KEY`; both are gone from `src/`, the preflight and the docs
 - [x] Data pages call `APPSYNC_API_URL` with SigV4 signing; the rights statements still come from their own API
@@ -21,7 +21,7 @@ Found on 2026-12-07: `/item/61aa0714` on `local-eb-deploy` shows 404. The item i
 - [x] `npm run dev:aws` reads the chosen backend's API and the app loads data
 - [x] Tests updated for the new queries, the preflight's three keys and the error handling
 - [x] A frontend deployed with `--backend-env dev` shows `/item/61aa0714` ("Topical Outline for Philadelphia Speech, undated") and a collection page with its tree
-- [ ] An existing frontend redeployed with this code reads its backend without being recreated
+- [x] An existing frontend redeployed with this code reads its backend without being recreated
 
 ## Verification (2026-12-07)
 
@@ -32,4 +32,5 @@ Found on 2026-12-07: `/item/61aa0714` on `local-eb-deploy` shows 404. The item i
 - **Errors:** `getItemDetails`, `getCollectionDetails` and `getCollectionItems` throw on a failed request (a broken API no longer shows an empty collection); only the collection tree still degrades to nothing. Signed requests aren't retried (aws4fetch's `AwsClient.fetch` retries up to 10 times and drops Next's `next` caching option, so the client signs with `sign()` and sends with `fetch`). With `APPSYNC_API_URL` pointing at a wrong path, `/item/61aa0714` and `/collection/6997b595` give 500 (the error page), and the log has `Couldn't fetch item 61aa0714` caused by `AppSync request failed: HTTP 404: … UnknownOperationException`.
 - **Rights statements don't load, for a reason outside this ticket:** the `RIGHTS_APPSYNC_GRAPHQL_ENDPOINT` in `dlpnext/app-settings` doesn't resolve (`getaddrinfo ENOTFOUND jgerkru5gjblnabin6oghb5crm.appsync-api…`), so the item page shows the rights URI without its statement. Point the secret at a live rights API.
 - **Deployed (2026-12-08):** `dlpnext-whunter-feature-docker-deploy`, created with `frontend:deploy --backend-env dev` at `a75fcf6` (Ready, Green). At `https://whunter-feature-docker-deploy.dlp-access-dev.dlp.cloud.lib.vt.edu`: `/item/61aa0714` shows "Topical Outline for Philadelphia Speech, undated"; `/collection/6997b595` shows 360 items and the 13-entry tree; `/collection/69773af0` (William Smith) shows 25 items and the same tree; `/item/zzzzzzzz` gives 404; `/browse` loads. So the instance role signs requests to the `dev` API.
-- **Not done:** redeploying an existing frontend (one created before this ticket, with the legacy keys as environment secrets) with this code. The existing ones (`dlpnext-local-eb-deploy`, `dlpnext-whunter-feature-add-deployment`) belong to other branches, so this waits until one of those branches has this code.
+- **Existing frontend (2026-12-08):** `dlpnext-local-eb-deploy` (branch `local/eb-deploy`, backend `dev`, created before this ticket, still holding `AWS_APPSYNC_GRAPHQL_ENDPOINT` / `AWS_APPSYNC_API_KEY` as environment secrets) was redeployed in place with `025e787` from a detached HEAD (`frontend:deploy --backend-env dev --branch local/eb-deploy`), not recreated: Ready, Green, version `local-eb-deploy-025e787`. `/item/61aa0714`, which showed 404 there on 2026-12-07, now shows "Topical Outline for Philadelphia Speech, undated"; `/collection/6997b595` shows 360 items and the 13-entry tree; `/item/zzzzzzzz` gives 404; `/browse` loads. It runs this branch's code until `local/eb-deploy` is deployed to it again (`dlpnext-whunter-feature-add-deployment` is on the Node.js platform, so it can't take a container without being recreated).
+- **Left to do by hand:** once every frontend is recreated, remove the two old keys from `dlpnext/app-settings` in each account. Fix the secret's `RIGHTS_APPSYNC_GRAPHQL_ENDPOINT` (above).
