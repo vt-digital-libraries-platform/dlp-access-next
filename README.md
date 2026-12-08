@@ -17,6 +17,8 @@ Each **backend environment** has its own Data, API, and Auth stacks. Backend "ti
 | `DlpAccessNext-<env>-Api`  | The AppSync API (IAM auth), the Lambda that streams Archive and Collection changes into OpenSearch (with failure alerts and a resync function, see `docs/opensearch-streaming.md`), and the environment's Beanstalk instance role (`dlp-access-next-<env>-eb`) |
 | `DlpAccessNext-<env>-Auth` | A pointer to the environment's existing Cognito user pool and identity provider (two SSM parameters). The pool itself is made outside CDK                                                                                                                      |
 
+Each AWS account also has one **network stack**, `DlpAccessNext-Network`, deployed on its own and shared by every environment in the account (production's account has its own; dev, pre-production and feature environments share theirs). It is a private VPC for the Beanstalk instances: public subnets for the load balancers, private subnets for the instances with outbound access through one NAT gateway, S3 and DynamoDB gateway endpoints, and a security group for the instances. It publishes their IDs as SSM parameters under `/dlp-access-next/network/`. Frontends don't use it yet.
+
 ## Frontends
 
 A **frontend** is one git branch of the app, served at `https://<branch slug>.dlp-access-dev.dlp.cloud.lib.vt.edu`. It is not a CDK stack: `npm run frontend:deploy` creates it, and it consists of:
@@ -61,6 +63,9 @@ npm install
 # returns AWS account id of the account logged into
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 
+# Deploy the account's network stack, once per account (see docs/deployment.md)
+npm run network -- deploy -c aws-account-id=$ACCOUNT
+
 # Deploy a backend environment (dev): Data, Api and Auth stacks, using an existing Cognito user pool and its federated identity provider
 npm run deploy -- -c backend-env=dev -c aws-account-id=$ACCOUNT -c user-pool-id=<user pool ID> -c identity-provider=VT-SSO-OIDC
 
@@ -85,6 +90,13 @@ With the `production` backend, both print a red warning banner first, which also
 - `-c production=true` switches to production sizing: three OpenSearch nodes across three AZs instead of one. It defaults to false and is separate from the environment name, so pass it for the real `production` deploy.
 - Environment names are lowercase and at most 20 characters.
 - The old frontend options (`frontend-branch`, `backend`, `certificate`) are rejected: frontends deploy with `npm run frontend:deploy`.
+
+### Network options (`npm run network`)
+
+- `npm run network -- <cdk command>` runs any cdk command (`diff`, `deploy`, `destroy`) on the network app, `infra/bin/network.ts`, apart from the backend app.
+- `-c aws-account-id=<12-digit ID>` is required. The stack goes in `us-east-1`, with the frontends.
+- `-c vpc-id=<VPC ID> -c eb-instance-sg-id=<security group ID>` adopts an existing VPC and security group instead of creating them. Pass both or neither. The VPC needs public subnets and private subnets with outbound access.
+- Settings (AZs, NAT gateway count) live in `infra/lib/config/network.ts`.
 
 ### Frontend options (`npm run frontend:deploy`)
 
