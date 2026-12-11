@@ -11,7 +11,7 @@ Branch `whunter/feature/docker-deploy` (HEAD `d8599a2`), reviewed as a PR agains
 | # | Severity | Location | Summary |
 |---|----------|----------|---------|
 | 1 | important | `infra/lib/stacks/shared-stack.ts:42` | The ECR "newest 200 tagged" rule can delete the image a running frontend (for example, production) still uses |
-| 2 | important | `.github/workflows/pr-preview-deploy.yaml:19` | The workflow-level concurrency group is taken by runs whose job is skipped, which can cancel a pending real deploy |
+| 2 | important (**fixed** in `bf41fb4`) | `.github/workflows/pr-preview-deploy.yaml:19` | The workflow-level concurrency group is taken by runs whose job is skipped, which can cancel a pending real deploy |
 | 3 | important | `.github/workflows/pr-preview-cleanup.yaml:58` | Closing a PR destroys whatever frontend has the branch's slug, even when other users still need it |
 | 4 | important (check) | `infra/lib/stacks/shared-stack.ts:34` | The "expire untagged after a day" rule may delete the platform manifest under a tagged image index |
 | 5 | pre_existing | `.github/workflows/pr-preview-deploy.yaml:6` | No `reopened` trigger, and nothing checks that the PR is still open |
@@ -24,11 +24,13 @@ Branch `whunter/feature/docker-deploy` (HEAD `d8599a2`), reviewed as a PR agains
 
 **Fix:** protect images that are in use. Options: keep production tags under their own prefix, run a separate rule that expires only preview tags, or have `frontend:deploy` re-tag the running image. Also consider a much higher count, or expiring by age only for preview tags.
 
-### 2. A skipped run can cancel a pending deploy (important)
+### 2. A skipped run can cancel a pending deploy (important, fixed)
 
 `.github/workflows/pr-preview-deploy.yaml:19` (and `pr-preview-cleanup.yaml:19`). Concurrency is set at the workflow level and keyed only on `head.ref`. Every `pull_request` event therefore joins the group before the job `if` is checked. That includes `labeled` events for other labels, PRs without the label, and fork PRs whose branch has the same name (`main`, `patch-1`). GitHub keeps at most one pending run per group and cancels the older one. Example: a deploy of commit A is running and a deploy of B is pending. Someone adds the label "needs review". That run's job is skipped, but it replaces the pending deploy of B, so B is never deployed.
 
 **Fix:** move `concurrency:` into the job, so a skipped job never takes the group. Also add `github.event.pull_request.head.repo.full_name` to the group key.
+
+**Fixed in `bf41fb4`:** both workflows now set `concurrency:` on the job, with the group `pr-preview-<head repo full name>-<head ref>`. `docs/deployment.md` ("PR previews") describes the change.
 
 ### 3. PR-close cleanup can destroy a frontend other users still need (important)
 
