@@ -169,14 +169,35 @@ type Collection implements CatalogItem {
 }
 
 type Partner {
-  custom_key: String
-  description: [String!]
-  id: ID!
-  identifier: String!
-  title: String!
-  title_template: [String!]
-  thumbnail_path: String
-  visibility: Boolean!
+  id ID!
+  parter_identifer [String!]
+  collection_id ID
+  title varchar [String!]
+  title_sub [String]
+  page_description [String]
+  research_guide_url [String]
+  contact_url [String]
+  image_banner_url [String]
+  image_banner_alt [String]
+  image_banner_title [String]
+  stats_heading [String]
+  featuredcollection_id ID!
+  visibility: Boolean
+  createdAt String
+  updatedAt String
+}
+type PartnerStat
+{
+  partnerstat_id ID!
+  partner_id ID!
+  display_key [String!]
+  display_label [String!]
+  display_value [String]
+  tooltip [String]
+  sort_order [String]
+  isvisible Boolean
+  createdAt timestamp
+  updatedAt timestamp
 }
 
 type History {
