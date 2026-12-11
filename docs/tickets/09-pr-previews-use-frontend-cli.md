@@ -20,4 +20,10 @@
 - **Also:** only same-repository PRs get previews (a fork's branch could share a slug), and the two workflows share a per-branch concurrency group, so a destroy waits for a running deploy. `docs/deployment.md` has a "PR previews" section.
 - **Not checked:** the workflows only parse as YAML; they weren't linted with actionlint and haven't run on GitHub.
 
-**Left for a human (last box):** push this branch, open a test PR from a branch of this repository and add the `Deploy preview` label. Check that the run deploys `dlpnext-<slug>`, that the sticky comment links to `https://<slug>.dlp-access-dev.dlp.cloud.lib.vt.edu` and that the page shows data (e.g. `/item/61aa0714`). Then close the PR and check that the frontend is gone (`npm run frontend:status -- --backend-env dev --branch <ref>` exits 1). The CI role may first need the `frontend:*` permissions (ECR push to `dlpnext`, etc.); ticket 10 records what that run shows.
+**Left for a human (last box):** push this branch, open a test PR from a branch of this repository and add the `Deploy preview` label. Check that the run deploys `dlpnext-<slug>`, that the sticky comment links to `https://<slug>.dlp-access-dev.dlp.cloud.lib.vt.edu` and that the page shows data (e.g. `/item/61aa0714`). Then close the PR and check that the frontend is gone (`npm run frontend:status -- --branch <ref>` exits 1; `frontend:status` takes no `--backend-env`). The CI role may first need the `frontend:*` permissions (ECR push to `dlpnext`, etc.); ticket 10 records what that run shows.
+
+## Live check, deploy half (2026-12-11)
+
+- PR #28 (labelled `Deploy preview`) deployed its preview from GitHub Actions. The CI role's permissions are enough for `frontend:deploy`.
+- `https://whunter-feature-docker-deploy.dlp-access-dev.dlp.cloud.lib.vt.edu/` and `/item/61aa0714` return 200, and the item page shows dev data ("Topical Outline for Philadelphia Speech, undated").
+- **Still open:** close the labelled PR, confirm the cleanup run succeeds (it is the first test of the CI role's `frontend:destroy` permissions) and that `frontend:status -- --branch <ref>` exits 1. Then check the box and record the deploy and destroy runs in ticket 10.
