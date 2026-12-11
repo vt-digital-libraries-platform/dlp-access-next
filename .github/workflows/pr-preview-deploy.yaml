@@ -15,11 +15,6 @@ permissions:
   pull-requests: write
   contents: read
 
-# One deploy or destroy at a time per branch; a running deploy is never cut off.
-concurrency:
-  group: pr-preview-${{ github.event.pull_request.head.ref }}
-  cancel-in-progress: false
-
 jobs:
   deploy-preview:
     # Only branches of this repository: a fork's branch could share a slug
@@ -31,6 +26,13 @@ jobs:
       (github.event.action != 'labeled' &&
       contains(github.event.pull_request.labels.*.name, 'Deploy preview')))
     runs-on: ubuntu-latest
+    # Set on the job, not the workflow: a run whose job is skipped (another
+    # label, a fork PR) then never enters the group, so it can't replace a
+    # pending deploy. Deploy and cleanup share the group, so one deploy or
+    # destroy runs at a time per branch and a running one is never cut off.
+    concurrency:
+      group: pr-preview-${{ github.event.pull_request.head.repo.full_name }}-${{ github.event.pull_request.head.ref }}
+      cancel-in-progress: false
     steps:
       # The PR head, not the merge commit: the branch's frontend runs the
       # branch's commit. Checking out a SHA leaves HEAD detached, which

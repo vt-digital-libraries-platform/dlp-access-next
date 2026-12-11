@@ -15,17 +15,19 @@ permissions:
   pull-requests: write
   contents: read
 
-# Shares the deploy workflow's group, so a destroy waits for a running deploy.
-concurrency:
-  group: pr-preview-${{ github.event.pull_request.head.ref }}
-  cancel-in-progress: false
-
 jobs:
   cleanup-preview:
     if: >
       github.event.pull_request.head.repo.full_name == github.repository &&
       contains(github.event.pull_request.labels.*.name, 'Deploy preview')
     runs-on: ubuntu-latest
+    # Set on the job, not the workflow: a run whose job is skipped (another
+    # label, a fork PR) then never enters the group, so it can't replace a
+    # pending deploy. Deploy and cleanup share the group, so one deploy or
+    # destroy runs at a time per branch and a running one is never cut off.
+    concurrency:
+      group: pr-preview-${{ github.event.pull_request.head.repo.full_name }}-${{ github.event.pull_request.head.ref }}
+      cancel-in-progress: false
 
     steps:
       # The tooling the preview was deployed with. The PR head stays fetchable

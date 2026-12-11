@@ -325,7 +325,7 @@ A PR preview is the PR branch's own frontend on the `dev` backend, made and remo
 - **The sticky PR comment** gives the preview's URL, the branch slug's URL: `https://<slug>.dlp-access-dev.dlp.cloud.lib.vt.edu`, the same as a local deploy of that branch. `frontend:deploy` writes it to the step output `app-url` when `GITHUB_OUTPUT` is set.
 - **Closing a labelled PR** (merged or not) runs `npm run frontend:destroy -- --yes --backend-env dev --branch <PR head ref>`.
 - **Only branches of this repository** get previews, since a fork's branch could share a slug with one of ours.
-- **One run at a time per branch.** The two workflows share a concurrency group, so a destroy waits for a running deploy, and a push during a deploy queues another deploy.
+- **One run at a time per branch.** The two workflows' jobs share a concurrency group, so a destroy waits for a running deploy, and a push during a deploy queues another deploy. The group is set on the job rather than the workflow, so a run whose job is skipped (a different label, a fork PR) can't replace a queued deploy.
 - **The workflows use the `AWS_ROLE_ARN` secret,** a GitHub OIDC role in the `dev` account. It needs the [permissions for `frontend:*`](#permissions-for-frontend).
 
 A branch that already has a frontend, deployed by hand, gets it redeployed by the preview, and closing the PR destroys it.
