@@ -611,3 +611,57 @@ Delete each secret no branch reads:
 ```bash
 gh secret delete EB_S3_BUCKET
 ```
+
+### 9. The old policies on the CI role
+
+The CI role, `GitHubActionsWorkflowRole-dlp-access-next`, still has two policies from the old workflows. The current commands get what they need from the inline policy `dlpnext-frontend-cli` and `AdministratorAccess-AWSElasticBeanstalk`:
+
+- `GHActionsElasticBeanstalkCorePermissions-dlp-access-next`, a customer-managed policy: ECR push to `dlp-access-next/*`, Beanstalk actions on the `dlp-access-next` application, `iam:PassRole` on the default `AWSElasticBeanstalkServiceRole` and `aws-elasticbeanstalk-ec2-role`, and changes to the `dlp.cloud.lib.vt.edu` zone's records.
+- `ReadDlpAccessNextPreviewSecrets`, an inline policy, for the old workflow's secret.
+
+Find them. Reading the inline policy needs `iam:GetRolePolicy`:
+
+```bash
+R=GitHubActionsWorkflowRole-dlp-access-next
+OLD=arn:aws:iam::$ACCOUNT:policy/GHActionsElasticBeanstalkCorePermissions-dlp-access-next
+aws iam list-attached-role-policies --role-name $R
+aws iam list-role-policies --role-name $R
+aws iam get-role-policy --role-name $R --policy-name ReadDlpAccessNextPreviewSecrets
+```
+
+Confirm that the role still works without them. Do this after steps 1 to 8, so nothing the old workflows made is left to need them:
+
+1. Save the inline policy, so it can be put back:
+
+   ```bash
+   aws iam get-role-policy --role-name $R --policy-name ReadDlpAccessNextPreviewSecrets \
+     --query PolicyDocument --output json > ReadDlpAccessNextPreviewSecrets.json
+   ```
+
+2. Remove both from the role:
+
+   ```bash
+   aws iam detach-role-policy --role-name $R --policy-arn $OLD
+   aws iam delete-role-policy --role-name $R --policy-name ReadDlpAccessNextPreviewSecrets
+   ```
+
+3. Run the simulation under [Permissions for `frontend:*`](#permissions-for-frontend). Every line must say `allowed`. If any doesn't, the new setup still relies on an old grant. Put both back, then add that action to `dlpnext-frontend-cli` before trying again:
+
+   ```bash
+   aws iam attach-role-policy --role-name $R --policy-arn $OLD
+   aws iam put-role-policy --role-name $R --policy-name ReadDlpAccessNextPreviewSecrets \
+     --policy-document file://ReadDlpAccessNextPreviewSecrets.json
+   ```
+
+4. With everything `allowed`, add the `Deploy preview` label to a test PR, push to it, then close it. Both workflows should succeed. This also covers the calls that simulation can't, such as Beanstalk's own calls made with the role.
+
+Delete the managed policy itself only if no other role, user or group uses it. Its non-default versions go first:
+
+```bash
+aws iam list-entities-for-policy --policy-arn $OLD
+for v in $(aws iam list-policy-versions --policy-arn $OLD --query 'Versions[?IsDefaultVersion==`false`].VersionId' --output text); do
+  aws iam delete-policy-version --policy-arn $OLD --version-id $v
+done
+aws iam delete-policy --policy-arn $OLD
+rm ReadDlpAccessNextPreviewSecrets.json
+```
