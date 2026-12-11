@@ -10,6 +10,7 @@
     "frontend:deploy": "ts-node --prefer-ts-exts bin/frontend-deploy.ts",
     "frontend:destroy": "ts-node --prefer-ts-exts bin/frontend-destroy.ts",
     "frontend:status": "ts-node --prefer-ts-exts bin/frontend-status.ts",
+    "network": "cdk --app \"npx ts-node --prefer-ts-exts bin/network.ts\" --output cdk.out/network",
     "test": "jest",
     "test:lambda": ".venv/bin/pytest lambda"
   },

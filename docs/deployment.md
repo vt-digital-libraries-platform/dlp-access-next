@@ -5,6 +5,7 @@ How to create, update and destroy backends (the CDK app in `infra/`) and fronten
 ## Terms
 
 - **Backend**: one environment's three stacks. `DlpAccessNext-<env>-Data` holds the DynamoDB tables and the OpenSearch domain. `DlpAccessNext-<env>-Api` holds the AppSync API, the streaming Lambda and the environment's Beanstalk instance role. `DlpAccessNext-<env>-Auth` records which existing Cognito user pool and identity provider the environment uses.
+- **Network**: the account's one `DlpAccessNext-Network` stack, a private VPC that every environment in the account shares. It is deployed on its own with `npm run network`, so deploying or destroying a backend leaves it alone. Production environment has its own network stack; dev, pre-production and feature environments share theirs.
 - **Backend environment tiers**: `dev`, `pre-production` or `production`. These keep their tables when destroyed.
 - **Backend feature environments**: `f-<slug>`, such as `f-search`. It uses dev's settings, but its tables are deleted with its stacks.
 - **Frontend**: one git branch of the Next.js app running against one backend: an Elastic Beanstalk environment `dlpnext-<slug>` in the account's shared `dlpnext` application, its own Cognito app client on the backend's user pool, the client's secret in Secrets Manager, and a DNS record. It isn't a CloudFormation stack; `frontend:deploy` and `frontend:destroy` create and remove those pieces. The slug is the branch name in lowercase, with every run of other characters replaced by `-` (`whunter/Multi_Env` becomes `whunter-multi-env`). The branch is served at `https://<slug>.dlp-access-dev.dlp.cloud.lib.vt.edu`.
@@ -49,6 +50,21 @@ ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 ```
 
 ## Create
+
+### The account's network (once per account)
+
+```bash
+npm run network -- deploy -c aws-account-id=$ACCOUNT
+```
+
+Run it once in the non-production account and once in the production account. It creates the VPC (two AZs, public and private subnets, one NAT gateway, S3 and DynamoDB gateway endpoints) and the Beanstalk instance security group, and publishes their IDs as SSM parameters under `/dlp-access-next/network/` and as stack outputs. Rerunning it updates the stack. Use `npm run network -- diff -c aws-account-id=$ACCOUNT` to see changes first.
+
+Notes:
+
+- **It costs money while it exists:** the NAT gateway and its Elastic IP are about $36 a month plus $0.045 per GB. Everything else in the stack is free.
+- **It's meant to stay deployed.** Recreating it gives the VPC, subnets and security group new IDs, so every frontend in it would have to be recreated.
+- To adopt an existing VPC instead of creating one, add `-c vpc-id=<VPC ID> -c eb-instance-sg-id=<security group ID>`. The stack then only looks them up and publishes their IDs.
+- `cdk deploy` looks up the account's availability zones the first time and caches them in `infra/cdk.context.json`, which is gitignored.
 
 ### New feature backend, no frontend
 
@@ -160,6 +176,18 @@ aws cloudformation wait stack-delete-complete --region us-east-1 --stack-name Dl
 ```
 
 Then recreate it with `npm run frontend:deploy` if it's still wanted; its URL is unchanged. To find any left: `aws cloudformation list-stacks --region us-east-1 --query "StackSummaries[?starts_with(StackName,'DlpAccessNext-Web-') && StackStatus!='DELETE_COMPLETE'].StackName"`.
+
+### The account's network stack
+
+Only when nothing in the account uses it any more (usually Elastic Beanstalk environments). Note that the stack has termination protection enabled, so turn that off first, and then destroy:
+
+```bash
+aws cloudformation update-termination-protection --region us-east-1 \
+  --stack-name DlpAccessNext-Network --no-enable-termination-protection
+npm run network -- destroy -c aws-account-id=$ACCOUNT
+```
+
+CloudFormation can't delete the subnets while anything (a Beanstalk environment's instances or load balancer) still has a network interface in them, so the destroy fails until those are gone.
 
 ### A backend
 
