@@ -26,4 +26,5 @@
 
 - PR #28 (labelled `Deploy preview`) deployed its preview from GitHub Actions. The CI role's permissions are enough for `frontend:deploy`.
 - `https://whunter-feature-docker-deploy.dlp-access-dev.dlp.cloud.lib.vt.edu/` and `/item/61aa0714` return 200, and the item page shows dev data ("Topical Outline for Philadelphia Speech, undated").
-- **Still open:** close the labelled PR, confirm the cleanup run succeeds (it is the first test of the CI role's `frontend:destroy` permissions) and that `frontend:status -- --branch <ref>` exits 1. Then check the box and record the deploy and destroy runs in ticket 10.
+- PR #28 was closed. Afterwards `whunter-feature-docker-deploy.dlp-access-dev.dlp.cloud.lib.vt.edu` no longer resolves (curl exit 6, `getent hosts` finds nothing), so the cleanup run removed at least the frontend's DNS record.
+- **Still open:** run `npm run frontend:status -- --branch whunter/feature/docker-deploy` with dev AWS credentials and confirm it exits 1 (the EB environment is gone, not just the DNS record). Then check the box and record the deploy and destroy runs in ticket 10.
