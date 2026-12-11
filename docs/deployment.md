@@ -354,7 +354,71 @@ Notes:
 - **`sts:GetCallerIdentity` needs no permission.** `frontend:deploy` uses it to learn the account.
 - **`elasticbeanstalk:RestartAppServer`** is only for refreshing app settings by hand (see [App settings secret](#app-settings-secret-once-per-account)); the commands don't call it.
 - **The production account's role** needs the same list, with that account's ID and user pool.
-- **Not yet checked against CloudTrail.** This list is taken from the `aws` calls in `infra/lib/frontend/`. PR #28's deploy and destroy (2026-12-11) succeeded with the role as it is today, so that role has at least this much. The events to compare are the role's CloudTrail events for those runs.
+- **Checked on 2026-12-11** against the `dev` CI role, `GitHubActionsWorkflowRole-dlp-access-next`. Its CloudTrail events from PR #28's preview redeploy and destroy contain no call of the commands' own that the table lacks. The calls with `invokedBy` set to `elasticbeanstalk.amazonaws.com` or `cloudformation.amazonaws.com` are Beanstalk's, covered by the managed policy. Those runs didn't create a frontend, so every action in the table was also simulated against the role (below) and was allowed. Today the role gets the table's actions from its inline policy `dlpnext-frontend-cli` and from `AdministratorAccess-AWSElasticBeanstalk`.
+- **One denial in CloudTrail is expected:** during `frontend:destroy`, Cognito's `DeleteUserPoolClient` calls `secretsmanager:DescribeSecret` on a `cognito-idp!…` secret of Cognito's own. It is denied and the delete still succeeds; don't grant it.
+
+To check a role against the table, for example after changing its policies, simulate each action. `allowed` is what you want; anything else names a missing grant:
+
+```bash
+ROLE=arn:aws:iam::$ACCOUNT:role/GitHubActionsWorkflowRole-dlp-access-next
+POOL=$(aws ssm get-parameter --region us-east-1 --name /dlp-access-next/dev/user-pool-id --query Parameter.Value --output text)
+ZONE=$(aws route53 list-hosted-zones-by-name --dns-name dlp.cloud.lib.vt.edu \
+  --query "HostedZones[?Name=='dlp.cloud.lib.vt.edu.' && Config.PrivateZone==\`false\`].Id" --output text)
+EB=arn:aws:elasticbeanstalk:us-east-1:$ACCOUNT
+SECRET=arn:aws:secretsmanager:us-east-1:$ACCOUNT:secret:dlpnext/check/cognito-client-secret-AbCdEf
+while read -r action resource; do
+  printf '%-52s %s\n' "$action" "$(aws iam simulate-principal-policy --policy-source-arn "$ROLE" \
+    --action-names "$action" --resource-arns "$resource" \
+    --context-entries ContextKeyName=iam:PassedToService,ContextKeyValues=elasticbeanstalk.amazonaws.com,ContextKeyType=string \
+    --query 'EvaluationResults[0].EvalDecision' --output text)"
+done <<EOF
+ecr:GetAuthorizationToken *
+ecr:DescribeRepositories arn:aws:ecr:us-east-1:$ACCOUNT:repository/dlpnext
+ecr:BatchGetImage arn:aws:ecr:us-east-1:$ACCOUNT:repository/dlpnext
+ecr:BatchCheckLayerAvailability arn:aws:ecr:us-east-1:$ACCOUNT:repository/dlpnext
+ecr:InitiateLayerUpload arn:aws:ecr:us-east-1:$ACCOUNT:repository/dlpnext
+ecr:UploadLayerPart arn:aws:ecr:us-east-1:$ACCOUNT:repository/dlpnext
+ecr:CompleteLayerUpload arn:aws:ecr:us-east-1:$ACCOUNT:repository/dlpnext
+ecr:PutImage arn:aws:ecr:us-east-1:$ACCOUNT:repository/dlpnext
+elasticbeanstalk:DescribeApplications $EB:application/dlpnext
+elasticbeanstalk:CreateApplication $EB:application/dlpnext
+elasticbeanstalk:UpdateApplicationResourceLifecycle $EB:application/dlpnext
+elasticbeanstalk:DescribeApplicationVersions $EB:applicationversion/dlpnext/check-0000000
+elasticbeanstalk:CreateApplicationVersion $EB:applicationversion/dlpnext/check-0000000
+elasticbeanstalk:DeleteApplicationVersion $EB:applicationversion/dlpnext/check-0000000
+elasticbeanstalk:CreateStorageLocation *
+elasticbeanstalk:ListAvailableSolutionStacks *
+elasticbeanstalk:DescribeEnvironments $EB:environment/dlpnext/dlpnext-check
+elasticbeanstalk:DescribeEvents $EB:environment/dlpnext/dlpnext-check
+elasticbeanstalk:DescribeConfigurationSettings $EB:environment/dlpnext/dlpnext-check
+elasticbeanstalk:ListTagsForResource $EB:environment/dlpnext/dlpnext-check
+elasticbeanstalk:AddTags $EB:environment/dlpnext/dlpnext-check
+elasticbeanstalk:CreateEnvironment $EB:environment/dlpnext/dlpnext-check
+elasticbeanstalk:UpdateEnvironment $EB:environment/dlpnext/dlpnext-check
+elasticbeanstalk:TerminateEnvironment $EB:environment/dlpnext/dlpnext-check
+s3:PutObject arn:aws:s3:::elasticbeanstalk-us-east-1-$ACCOUNT/dlpnext/check.zip
+s3:GetObject arn:aws:s3:::elasticbeanstalk-us-east-1-$ACCOUNT/dlpnext/check.zip
+s3:DeleteObject arn:aws:s3:::elasticbeanstalk-us-east-1-$ACCOUNT/dlpnext/check.zip
+cognito-idp:ListUserPoolClients arn:aws:cognito-idp:us-east-1:$ACCOUNT:userpool/$POOL
+cognito-idp:CreateUserPoolClient arn:aws:cognito-idp:us-east-1:$ACCOUNT:userpool/$POOL
+cognito-idp:DescribeUserPoolClient arn:aws:cognito-idp:us-east-1:$ACCOUNT:userpool/$POOL
+cognito-idp:DeleteUserPoolClient arn:aws:cognito-idp:us-east-1:$ACCOUNT:userpool/$POOL
+secretsmanager:ListSecrets *
+secretsmanager:GetSecretValue arn:aws:secretsmanager:us-east-1:$ACCOUNT:secret:dlpnext/app-settings-AbCdEf
+secretsmanager:CreateSecret $SECRET
+secretsmanager:PutSecretValue $SECRET
+secretsmanager:DeleteSecret $SECRET
+route53:ListHostedZonesByName *
+route53:ListResourceRecordSets arn:aws:route53:::hostedzone/${ZONE#/hostedzone/}
+route53:ChangeResourceRecordSets arn:aws:route53:::hostedzone/${ZONE#/hostedzone/}
+ssm:GetParameter arn:aws:ssm:us-east-1:$ACCOUNT:parameter/dlp-access-next/dev/user-pool-id
+ssm:GetParameters arn:aws:ssm:us-east-1:$ACCOUNT:parameter/dlp-access-next/dev/user-pool-id
+iam:PassRole arn:aws:iam::$ACCOUNT:role/dlp-access-next-dev-eb
+iam:PassRole arn:aws:iam::$ACCOUNT:role/dlp-access-next-dev-eb-service
+EOF
+```
+
+For another backend, replace `dev` in the SSM and role names. Simulation needs `iam:SimulatePrincipalPolicy`.
 
 ---
 
@@ -368,7 +432,7 @@ Route 53 is global, so its commands take no region. The zone is the public `dlp.
 
 ```bash
 ZONE=$(aws route53 list-hosted-zones-by-name --dns-name dlp.cloud.lib.vt.edu \
-  --query "HostedZones[?Name=='dlp.cloud.lib.vt.edu.' && !Config.PrivateZone].Id" --output text)
+  --query "HostedZones[?Name=='dlp.cloud.lib.vt.edu.' && Config.PrivateZone==\`false\`].Id" --output text)
 echo "$ZONE"
 ```
 
@@ -382,7 +446,7 @@ Find them:
 
 ```bash
 aws route53 list-resource-record-sets --hosted-zone-id "$ZONE" \
-  --query "ResourceRecordSets[?Type=='CNAME' && starts_with(Name, 'pr-')].[Name,ResourceRecords[0].Value]" \
+  --query "ResourceRecordSets[?Type=='CNAME' && starts_with(Name, 'pr-') && contains(Name, '-preview-dlp-access-next.')].[Name,ResourceRecords[0].Value]" \
   --output table
 ```
 
