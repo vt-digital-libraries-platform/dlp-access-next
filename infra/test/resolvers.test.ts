@@ -3,7 +3,7 @@ import { numericSortFields } from "../lib/appsync/search-mappings";
 
 type Resolver = {
   request: (ctx: object) => {
-    params: { query: Record<string, string>; body: Record<string, unknown> };
+    params: Record<string, unknown> & { body: Record<string, unknown> };
   };
   response: (ctx: object) => { items: object[]; nextToken: string | null };
 };
@@ -73,8 +73,15 @@ describe("openSearchQueryCode sorting", () => {
 });
 
 describe("openSearchQueryCode request", () => {
+  // AppSync's OpenSearch request takes only headers, queryString and body
+  // in params; anything else fails with "Unsupported element".
+  test("sends only the params AppSync's OpenSearch request accepts", () => {
+    const params = resolver.request({ args: {} }).params;
+    expect(Object.keys(params).sort()).toEqual(["body", "queryString"]);
+  });
+
   test("ignores indices that do not exist yet", () => {
-    expect(resolver.request({ args: {} }).params.query).toEqual({
+    expect(resolver.request({ args: {} }).params.queryString).toEqual({
       ignore_unavailable: "true",
     });
   });

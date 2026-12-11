@@ -1,4 +1,5 @@
-import { AppPlan } from "../app";
+import { DeployPlan } from "../app";
+import { FRONTEND_REPOSITORY } from "../config/web";
 
 /**
  * Collects the `-c key=value` and `--context key=value` (or
@@ -97,7 +98,18 @@ export function checkYesInCi(ci: string | undefined): void {
 }
 
 /** The confirmation text shown before deploying. */
-export function describePlan(plan: AppPlan): string {
+export function describePlan(plan: DeployPlan): string {
+  if (plan.kind === "shared") {
+    return formatRows([
+      ["Account", plan.awsAccountId],
+      ["Region", plan.region],
+      [
+        "Repository",
+        `${FRONTEND_REPOSITORY} (every frontend's images; kept if the stack is deleted)`,
+      ],
+      ["Stacks", plan.stackName],
+    ]);
+  }
   const { config } = plan;
   const search = config.search;
   const identityProvider = plan.identityProvider
@@ -114,19 +126,26 @@ export function describePlan(plan: AppPlan): string {
     ["User pool", plan.userPoolId],
     ["Identity provider", identityProvider],
     ["Data on destroy", String(config.removalPolicy).toLowerCase()],
-    [
-      "Stacks",
-      [plan.dataStackName, plan.apiStackName, plan.authStackName].join(", "),
-    ],
+    ["Stacks", plan.stackNames.join(", ")],
   ];
+  return formatRows(rows);
+}
+
+function formatRows(rows: [string, string][]): string {
   const width = Math.max(...rows.map(([label]) => label.length));
   return rows
     .map(([label, value]) => `  ${label.padEnd(width)}  ${value}`)
     .join("\n");
 }
 
-/** A warning to show above the plan when the environment is production; undefined otherwise. */
-export function productionWarning(plan: AppPlan): string | undefined {
+/**
+ * A warning to show above the plan when the environment is production;
+ * undefined otherwise, and for the shared stack, which has no environment.
+ */
+export function productionWarning(plan: DeployPlan): string | undefined {
+  if (plan.kind === "shared") {
+    return undefined;
+  }
   return productionWarningFor(
     plan.config.name,
     plan.awsAccountId,

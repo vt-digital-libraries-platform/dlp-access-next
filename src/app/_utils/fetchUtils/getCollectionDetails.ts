@@ -21,15 +21,13 @@ const COLLECTION_FIELDS = /* GraphQL */ `
   bibliographic_citation
   heirarchy_path
   parent_collection
-  collectionmap_id
   visibility
   collection_category
-  updatedAt
 `;
 
 const COLLECTION_BY_CUSTOM_KEY = /* GraphQL */ `
   query CollectionByCustomKey($filter: SearchableCollectionFilterInput, $limit: Int) {
-    searchCollections(filter: $filter, limit: $limit) {
+    fulltextCollections(filter: $filter, limit: $limit) {
       items { ${COLLECTION_FIELDS} }
     }
   }
@@ -61,10 +59,8 @@ export type CollectionDetails = {
   bibliographic_citation: string[] | null;
   heirarchy_path: string[] | null;
   parent_collection: string[] | null;
-  collectionmap_id: string | null;
   visibility: boolean | null;
   collection_category: string | null;
-  updatedAt: string;
 };
 
 export type CollectionWithParent = {
@@ -121,28 +117,28 @@ export async function getTopLevelParent(collection: CollectionDetails): Promise<
  *
  * @param customKey The collection's custom key: a slug ("6997b595") or full ARK
  * @returns The collection and its top-level parent (itself if top-level), or null if not found
+ * @throws If a request fails, so the page shows the error page rather than a 404
  */
 export async function getCollectionDetails(customKey: string): Promise<CollectionWithParent | null> {
   if (!customKey?.trim()) return null;
 
   try {
-    const data = await graphqlRequest<{ searchCollections: { items: CollectionDetails[] } }>(
+    const data = await graphqlRequest<{ fulltextCollections: { items: CollectionDetails[] } }>(
       COLLECTION_BY_CUSTOM_KEY,
       {
         filter: {
           collection_category: { eq: getRepType() },
           visibility: { eq: true },
-          custom_key: { matchPhrase: toCustomKey(customKey) },
+          custom_key: { eq: toCustomKey(customKey) },
         },
         limit: 1,
       }
     );
-    const collection = data.searchCollections.items[0];
+    const collection = data.fulltextCollections.items[0];
     if (!collection) return null;
 
     return { collection, topLevel: await getTopLevelParent(collection) };
   } catch (error) {
-    console.error(`Error fetching collection: ${customKey}`, error);
-    return null;
+    throw new Error(`Couldn't fetch collection ${customKey}`, { cause: error });
   }
 }

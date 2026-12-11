@@ -13,9 +13,6 @@ const LIST_METADATA_FIELDS = /* GraphQL */ `
         example
         category
         sortOrder
-        isSystemGenerated
-        isSIPRequired
-        isFacetRequired
       }
       nextToken
     }
@@ -32,9 +29,11 @@ export type MetadataField = {
   example: string;
   category: string; // "Archive", "Collection" or "Both"
   sortOrder: number | null;
-  isSystemGenerated: boolean;
-  isSIPRequired: boolean;
-  isFacetRequired: boolean;
+  // Not in the backend's schema or its MetadataField table, so never set today; the guide's
+  // markers and filters for them show nothing until the backend serves them
+  isSystemGenerated?: boolean;
+  isSIPRequired?: boolean;
+  isFacetRequired?: boolean;
 };
 
 type MetadataFieldPage = {

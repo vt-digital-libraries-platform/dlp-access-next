@@ -1,13 +1,21 @@
 import { graphqlRequest } from "./graphqlRequest";
+import { getRepType } from "./repType";
 import type { CollectionDetails } from "./getCollectionDetails";
 
-const GET_COLLECTION_MAP = /* GraphQL */ `
-  query GetCollectionmap($id: ID!) {
-    getCollectionmap(id: $id) {
-      map_object
+const COLLECTIONS_UNDER = /* GraphQL */ `
+  query CollectionsUnder($filter: SearchableCollectionFilterInput, $limit: Int) {
+    fulltextCollections(filter: $filter, limit: $limit) {
+      items {
+        id
+        title
+        custom_key
+        heirarchy_path
+      }
     }
   }
 `;
+
+type TreeEntry = Pick<CollectionDetails, "id" | "title" | "custom_key" | "heirarchy_path">;
 
 export type CollectionMapNode = {
   id: string;
@@ -31,29 +39,50 @@ function sortTree(node: CollectionMapNode): CollectionMapNode {
 }
 
 /**
- * Fetches the collection map (the stored tree of a top-level collection and its sub-collections),
- * using the collection's own map or its top-level parent's, like dlp-access's useLoadMap.
+ * Builds the "Collection organization" tree of a top-level collection: every visible collection of
+ * this site whose heirarchy_path holds the top-level id, each nested under its parent (the
+ * next-to-last heirarchy_path entry), sorted like dlp-access's useLoadMap. One search per call.
+ * A collection whose parent isn't in the results (hidden, or another site's) is left out with its
+ * own sub-collections.
  *
- * @param collection The collection being shown
- * @param topLevel Its top-level parent (itself if top-level), or null if that's hidden
- * @returns The sorted tree, or null if there's no map, it can't be loaded, or the top-level is hidden
+ * @param topLevel The top-level collection (the collection itself if it's top-level), or null if
+ * that's hidden
+ * @returns The sorted tree rooted at the top-level collection, or null if it's hidden or the search
+ * fails
  */
-export async function getCollectionMap(
-  collection: CollectionDetails,
-  topLevel: CollectionDetails | null
-): Promise<CollectionMapNode | null> {
+export async function getCollectionMap(topLevel: CollectionDetails | null): Promise<CollectionMapNode | null> {
   if (!topLevel) return null;
-  const mapId = collection.collectionmap_id || topLevel.collectionmap_id;
-  if (!mapId) return null;
   try {
-    const data = await graphqlRequest<{ getCollectionmap: { map_object: string } | null }>(
-      GET_COLLECTION_MAP,
-      { id: mapId }
-    );
-    const mapObject = data.getCollectionmap?.map_object;
-    return mapObject ? sortTree(JSON.parse(mapObject)) : null;
+    const data = await graphqlRequest<{ fulltextCollections: { items: TreeEntry[] } }>(COLLECTIONS_UNDER, {
+      filter: {
+        heirarchy_path: { eq: topLevel.id },
+        collection_category: { eq: getRepType() },
+        visibility: { eq: true },
+      },
+      limit: 1000,
+    });
+    return sortTree(buildTree(topLevel, data.fulltextCollections.items));
   } catch (error) {
-    console.error(`Error fetching collection map: ${mapId}`, error);
+    console.error(`Error fetching collection tree under: ${topLevel.id}`, error);
     return null;
   }
+}
+
+/** Nests each entry under the next-to-last id of its heirarchy_path, starting from the top level. */
+function buildTree(topLevel: CollectionDetails, entries: TreeEntry[]): CollectionMapNode {
+  const toNode = (c: TreeEntry): CollectionMapNode => ({
+    id: c.id,
+    name: c.title,
+    custom_key: c.custom_key ?? "",
+    children: [],
+  });
+  const root = toNode(topLevel);
+  const nodes = new Map<string, CollectionMapNode>([[root.id, root]]);
+  const below = entries.filter((entry) => entry.id !== root.id).map((entry) => ({ entry, node: toNode(entry) }));
+  for (const { node } of below) nodes.set(node.id, node);
+  for (const { entry, node } of below) {
+    const path = entry.heirarchy_path ?? [];
+    nodes.get(path[path.length - 2])?.children?.push(node);
+  }
+  return root;
 }

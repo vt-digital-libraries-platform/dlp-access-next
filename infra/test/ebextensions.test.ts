@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as path from "path";
 import { committedOptions } from "./committed-options";
 
 describe(".ebextensions", () => {
@@ -10,6 +12,9 @@ describe(".ebextensions", () => {
       },
       "aws:autoscaling:launchconfiguration": { DisableIMDSv1: "true" },
       "aws:elasticbeanstalk:healthreporting:system": { SystemType: "enhanced" },
+      "aws:elasticbeanstalk:environment:process:default": {
+        HealthCheckPath: "/api/health",
+      },
       "aws:elasticbeanstalk:managedactions": {
         ManagedActionsEnabled: "true",
         PreferredStartTime: "Sun:09:00",
@@ -22,5 +27,14 @@ describe(".ebextensions", () => {
         RetentionInDays: "7",
       },
     });
+  });
+
+  test("the health check path is the app's health route", () => {
+    const route =
+      committedOptions()["aws:elasticbeanstalk:environment:process:default"]
+        .HealthCheckPath;
+    expect(
+      fs.existsSync(path.join(__dirname, "../../src/app", route, "route.ts")),
+    ).toBe(true);
   });
 });

@@ -7,12 +7,14 @@
     "dev:aws": "node scripts/dev.mjs",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "dompurify": "^3.4.17",
     "@aws-sdk/credential-provider-node": "^3.972.78",
     "aws4fetch": "^1.0.20",
+    "dompurify": "^3.4.17",
     "jose": "^6.2.12",
     "next": "16.0.7",
     "openid-client": "^5.7.1",
@@ -28,6 +30,7 @@
     "eslint-config-next": "16.0.7",
     "prettier": "3.9.10",
     "tailwindcss": "4.1.17",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^5.1.2"
   }
 }
