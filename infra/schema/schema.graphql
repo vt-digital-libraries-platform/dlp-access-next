@@ -170,7 +170,7 @@ type Collection implements CatalogItem {
 
 type Partner {
   id ID!
-  parter_identifer [String!]
+  identifer [String!]
   collection_id ID
   title varchar [String!]
   title_sub [String]
@@ -186,6 +186,7 @@ type Partner {
   createdAt String
   updatedAt String
 }
+
 type PartnerStat
 {
   partnerstat_id ID!
