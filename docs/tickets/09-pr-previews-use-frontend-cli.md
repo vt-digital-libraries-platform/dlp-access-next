@@ -4,14 +4,14 @@
 
 **Blocked by:** 05, 06, 07, 12
 
-**Status:** implemented; the live check (last box) is left for a human
+**Status:** done
 
 - [x] Deploy workflow runs `frontend:deploy` with `--yes`, `--backend-env dev` and the head ref
 - [x] Triggered by labelling with `Deploy preview` and by pushes to a labelled PR
 - [x] The sticky comment shows the branch slug's URL
 - [x] The cleanup workflow runs `frontend:destroy` with `--yes` on close
 - [x] No references remain to the old EB app, template, repository or Route 53 step
-- [ ] A labelled test PR gets a working preview with data; closing it removes the frontend
+- [x] A labelled test PR gets a working preview with data; closing it removes the frontend
 
 ## Implementation (2026-12-08)
 
@@ -22,9 +22,10 @@
 
 **Left for a human (last box):** push this branch, open a test PR from a branch of this repository and add the `Deploy preview` label. Check that the run deploys `dlpnext-<slug>`, that the sticky comment links to `https://<slug>.dlp-access-dev.dlp.cloud.lib.vt.edu` and that the page shows data (e.g. `/item/61aa0714`). Then close the PR and check that the frontend is gone (`npm run frontend:status -- --branch <ref>` exits 1; `frontend:status` takes no `--backend-env`). The CI role may first need the `frontend:*` permissions (ECR push to `dlpnext`, etc.); ticket 10 records what that run shows.
 
-## Live check, deploy half (2026-12-11)
+## Live check (2026-12-11)
 
 - PR #28 (labelled `Deploy preview`) deployed its preview from GitHub Actions. The CI role's permissions are enough for `frontend:deploy`.
 - `https://whunter-feature-docker-deploy.dlp-access-dev.dlp.cloud.lib.vt.edu/` and `/item/61aa0714` return 200, and the item page shows dev data ("Topical Outline for Philadelphia Speech, undated").
 - PR #28 was closed. Afterwards `whunter-feature-docker-deploy.dlp-access-dev.dlp.cloud.lib.vt.edu` no longer resolves (curl exit 6, `getent hosts` finds nothing), so the cleanup run removed at least the frontend's DNS record.
-- **Still open:** run `npm run frontend:status -- --branch whunter/feature/docker-deploy` with dev AWS credentials and confirm it exits 1 (the EB environment is gone, not just the DNS record). Then check the box and record the deploy and destroy runs in ticket 10.
+- `npm run frontend:status -- --branch whunter/feature/docker-deploy`, run with dev AWS credentials, reports `dlpnext-whunter-feature-docker-deploy isn't running`, so the Beanstalk environment is gone too, not just the DNS record.
+- Side effect: the test PR's head was this branch, so closing it destroyed the frontend that ticket 12 was verified on. Redeploy it with `frontend:deploy` if it's still needed.

@@ -12,3 +12,7 @@
 - [ ] The permissions list is checked against a real CI run of 09 (deploy and destroy)
 - [ ] Each checklist item has the command to find it and the command to delete it
 - [ ] The checklist says to confirm nothing still references an item before deleting it
+
+## Evidence from ticket 09 (2026-12-11)
+
+PR #28 ran both preview workflows with the current hand-made CI role. `frontend:deploy` succeeded: the preview served dev data. `frontend:destroy` on close removed both the DNS record and the `dlpnext-whunter-feature-docker-deploy` environment. So the role as it is today already has what `frontend:*` needs. The CloudTrail events of those two runs (or the role's attached policies) are the place to check the documented list against.
