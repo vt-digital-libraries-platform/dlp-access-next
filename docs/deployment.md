@@ -12,7 +12,7 @@ How to create, update and destroy backends (the CDK app in `infra/`) and fronten
 
 ## Before you start
 
-Run every command from `infra/` with credentials for the target account. `production` lives in a separate account from the others. The commands need `node`, `git` (2.35 or later) and the AWS CLI; the EB CLI isn't used. `frontend:deploy` also needs Docker, installed and running, to build the app's image, and the account's [shared stack](#shared-stack-once-per-account) for the repository the image is pushed to. Creating a frontend also needs the account's [app-settings secret](#app-settings-secret-once-per-account). Its credentials need, besides the Beanstalk, Cognito, Secrets Manager (including `secretsmanager:GetSecretValue` on `dlpnext/app-settings`, to check its keys), SSM, Route 53 and S3 permissions, `ecr:GetAuthorizationToken` and, on the `dlpnext` repository, `ecr:DescribeRepositories`, `ecr:BatchGetImage` (to check an existing tag) and the push actions (`ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage`).
+Run every command from `infra/` with credentials for the target account. `production` lives in a separate account from the others. The commands need `node`, `git` (2.35 or later) and the AWS CLI; the EB CLI isn't used. `frontend:deploy` also needs Docker, installed and running, to build the app's image, and the account's [shared stack](#shared-stack-once-per-account) for the repository the image is pushed to. Creating a frontend also needs the account's [app-settings secret](#app-settings-secret-once-per-account). The `frontend:*` commands need the permissions listed under [Permissions for `frontend:*`](#permissions-for-frontend), whether you run them yourself or CI does.
 
 Placeholders used below:
 
@@ -324,6 +324,218 @@ A PR preview is the PR branch's own frontend on the `dev` backend, made and remo
 - **Closing a labelled PR** (merged or not) runs `npm run frontend:destroy -- --yes --backend-env dev --branch <PR head ref>`.
 - **Only branches of this repository** get previews, since a fork's branch could share a slug with one of ours.
 - **One run at a time per branch.** The two workflows share a concurrency group, so a destroy waits for a running deploy, and a push during a deploy queues another deploy.
-- **The workflows use the `AWS_ROLE_ARN` secret,** a GitHub OIDC role in the `dev` account. It needs the permissions the `frontend:*` commands use.
+- **The workflows use the `AWS_ROLE_ARN` secret,** a GitHub OIDC role in the `dev` account. It needs the [permissions for `frontend:*`](#permissions-for-frontend).
 
 A branch that already has a frontend, deployed by hand, gets it redeployed by the preview, and closing the PR destroys it.
+
+### Permissions for `frontend:*`
+
+The CI role (`AWS_ROLE_ARN`) is made by hand, outside CDK, and so is any policy you give people who run `frontend:*` themselves. `frontend:deploy`, `frontend:destroy` and `frontend:status` need the actions below. `<account>` is the account ID. Every resource is in `us-east-1`.
+
+| Service           | Actions                                                                                                                                                                                                                                                                                                                                                                                                                          | Resource                                                                                                                                                          | Used for                                                                                                                                                                                 |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ECR               | `ecr:GetAuthorizationToken`                                                                                                                                                                                                                                                                                                                                                                                                      | `*`                                                                                                                                                               | `docker login`                                                                                                                                                                           |
+| ECR               | `ecr:DescribeRepositories`, `ecr:BatchGetImage`, `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage`                                                                                                                                                                                                                                                  | `arn:aws:ecr:us-east-1:<account>:repository/dlpnext`                                                                                                              | The preflight, checking whether the commit's tag exists, and pushing the image                                                                                                           |
+| Elastic Beanstalk | `elasticbeanstalk:DescribeApplications`, `CreateApplication`, `UpdateApplicationResourceLifecycle`, `DescribeApplicationVersions`, `CreateApplicationVersion`, `DeleteApplicationVersion`, `CreateStorageLocation`, `ListAvailableSolutionStacks`, `DescribeEnvironments`, `DescribeEvents`, `DescribeConfigurationSettings`, `ListTagsForResource`, `AddTags`, `CreateEnvironment`, `UpdateEnvironment`, `TerminateEnvironment` | The `dlpnext` application, its versions and `dlpnext-*` environments, and the platforms (`ListAvailableSolutionStacks` and `CreateStorageLocation` take only `*`) | Creating the application, its versions and environments; redeploys; status; destroy                                                                                                      |
+| S3                | `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`                                                                                                                                                                                                                                                                                                                                                                                | `arn:aws:s3:::elasticbeanstalk-us-east-1-<account>/*`                                                                                                             | Uploading the source bundle to Beanstalk's storage bucket, Beanstalk reading it, and deleting it with an old Node.js version                                                             |
+| Cognito           | `cognito-idp:ListUserPoolClients`, `CreateUserPoolClient`, `DescribeUserPoolClient`, `DeleteUserPoolClient`                                                                                                                                                                                                                                                                                                                      | The backends' user pools, `arn:aws:cognito-idp:us-east-1:<account>:userpool/<user pool ID>`                                                                       | The frontend's app client                                                                                                                                                                |
+| Secrets Manager   | `secretsmanager:ListSecrets`                                                                                                                                                                                                                                                                                                                                                                                                     | `*`                                                                                                                                                               | Finding the frontend's client secret, including one scheduled for deletion                                                                                                               |
+| Secrets Manager   | `secretsmanager:GetSecretValue`, `CreateSecret`, `PutSecretValue`, `DeleteSecret`                                                                                                                                                                                                                                                                                                                                                | `arn:aws:secretsmanager:us-east-1:<account>:secret:dlpnext/*`                                                                                                     | Checking the keys of `dlpnext/app-settings`; writing and deleting `dlpnext/<slug>/cognito-client-secret`                                                                                 |
+| Route 53          | `route53:ListHostedZonesByName`                                                                                                                                                                                                                                                                                                                                                                                                  | `*`                                                                                                                                                               | Finding the `dlp.cloud.lib.vt.edu` zone                                                                                                                                                  |
+| Route 53          | `route53:ListResourceRecordSets`, `ChangeResourceRecordSets`                                                                                                                                                                                                                                                                                                                                                                     | That zone, `arn:aws:route53:::hostedzone/<zone ID>`                                                                                                               | The branch's DNS record                                                                                                                                                                  |
+| SSM               | `ssm:GetParameter`, `ssm:GetParameters`                                                                                                                                                                                                                                                                                                                                                                                          | `arn:aws:ssm:us-east-1:<account>:parameter/dlp-access-next/*`                                                                                                     | Reading what each backend publishes: API URL, user pool, identity provider and Beanstalk service role                                                                                    |
+| IAM               | `iam:PassRole`                                                                                                                                                                                                                                                                                                                                                                                                                   | `arn:aws:iam::<account>:role/dlp-access-next-*-eb` and `arn:aws:iam::<account>:role/dlp-access-next-*-eb-service`                                                 | Giving a new environment its backend's instance role (through the `dlp-access-next-<env>-eb` instance profile) and service role, and the application's lifecycle policy its service role |
+
+Notes:
+
+- **Beanstalk builds an environment with your credentials, not only its service role.** `CreateEnvironment`, `UpdateEnvironment` and `TerminateEnvironment` make and remove a CloudFormation stack (`awseb-e-…`) with the load balancer, Auto Scaling group, security groups, CloudWatch alarms and launch template. The caller needs those services' permissions too, and `CreateStorageLocation` creates the bucket the first time. The simplest way to give them is the AWS managed policy `AdministratorAccess-AWSElasticBeanstalk` alongside the list above. To scope the role down further, read the CloudTrail events of a deploy and a destroy for the role (event source other than `elasticbeanstalk.amazonaws.com`, with `userIdentity.arn` the role's session), and allow what they show.
+- **`sts:GetCallerIdentity` needs no permission.** `frontend:deploy` uses it to learn the account.
+- **`elasticbeanstalk:RestartAppServer`** is only for refreshing app settings by hand (see [App settings secret](#app-settings-secret-once-per-account)); the commands don't call it.
+- **The production account's role** needs the same list, with that account's ID and user pool.
+- **Not yet checked against CloudTrail.** This list is taken from the `aws` calls in `infra/lib/frontend/`. PR #28's deploy and destroy (2026-12-11) succeeded with the role as it is today, so that role has at least this much. The events to compare are the role's CloudTrail events for those runs.
+
+---
+
+## Retiring the old PR preview deployment
+
+Before ticket 09, PR previews ran on a separate setup. Once this branch is merged to `main`, nothing creates these resources any more, and they can be deleted by hand in the `dev` account. Until then, `main`'s old workflows still use them: don't delete anything before the merge.
+
+For each item, first **find** it, then **confirm nothing still references it**, then **delete** it. Work in this order: the DNS records go before the environments, because a CNAME left pointing at a freed `…elasticbeanstalk.com` name can be taken over by anyone who creates an environment with that name.
+
+```bash
+export AWS_REGION=us-east-1
+ZONE=$(aws route53 list-hosted-zones-by-name --dns-name dlp.cloud.lib.vt.edu \
+  --query 'HostedZones[0].Id' --output text)
+```
+
+### 1. The old preview DNS records
+
+The old workflow made a CNAME `pr-<N>-preview-dlp-access-next.dlp-access-dev.dlp.cloud.lib.vt.edu` per PR, pointing at its environment, and removed it only when the PR closed cleanly.
+
+Find them:
+
+```bash
+aws route53 list-resource-record-sets --hosted-zone-id "$ZONE" \
+  --query "ResourceRecordSets[?Type=='CNAME' && starts_with(Name, 'pr-')].[Name,ResourceRecords[0].Value]" \
+  --output table
+```
+
+Confirm: each value should be a `pr-…-preview-dlp-access-next…elasticbeanstalk.com` name. A record pointing anywhere else isn't one of these; leave it.
+
+Delete one (repeat per record), passing the record set exactly as Route 53 returns it:
+
+```bash
+NAME=pr-<N>-preview-dlp-access-next.dlp-access-dev.dlp.cloud.lib.vt.edu.
+RECORD=$(aws route53 list-resource-record-sets --hosted-zone-id "$ZONE" \
+  --query "ResourceRecordSets[?Name=='$NAME' && Type=='CNAME'] | [0]" --output json)
+aws route53 change-resource-record-sets --hosted-zone-id "$ZONE" \
+  --change-batch "{\"Changes\":[{\"Action\":\"DELETE\",\"ResourceRecordSet\":$RECORD}]}"
+```
+
+### 2. The `pr-*` environments
+
+Find them:
+
+```bash
+aws elasticbeanstalk describe-environments --application-name dlp-access-next --no-include-deleted \
+  --query 'Environments[].[EnvironmentName,Status,CNAME]' --output table
+```
+
+Confirm: no DNS record still points at one (step 1), and nobody is using one: the PR it was for is closed (`gh pr view <N> --json state`).
+
+Delete each and wait:
+
+```bash
+aws elasticbeanstalk terminate-environment --environment-name pr-<N>-preview-dlp-access-next
+aws elasticbeanstalk wait environment-terminated --application-name dlp-access-next \
+  --environment-names pr-<N>-preview-dlp-access-next
+```
+
+### 3. The `dev-env-sc` configuration template
+
+Find it:
+
+```bash
+aws elasticbeanstalk describe-applications --application-names dlp-access-next \
+  --query 'Applications[0].ConfigurationTemplates'
+```
+
+Confirm: nothing in the repository names it (`git grep dev-env-sc origin/main` finds nothing after the merge). If you want to keep its settings, save them first with `aws elasticbeanstalk describe-configuration-settings --application-name dlp-access-next --template-name dev-env-sc > dev-env-sc.json`.
+
+Delete it:
+
+```bash
+aws elasticbeanstalk delete-configuration-template --application-name dlp-access-next --template-name dev-env-sc
+```
+
+### 4. The `dlp-access-next` Beanstalk application
+
+Find it, and anything still in it:
+
+```bash
+aws elasticbeanstalk describe-applications --application-names dlp-access-next
+aws elasticbeanstalk describe-environments --application-name dlp-access-next --no-include-deleted \
+  --query 'Environments[].EnvironmentName'
+```
+
+Confirm: the second command prints `[]` (steps 2 and 3 are done). Don't confuse it with `dlpnext`, the application every current frontend is in.
+
+Before deleting it, note the bucket its versions' source bundles are in, for step 5 (a GitHub secret's value can't be read back):
+
+```bash
+aws elasticbeanstalk describe-application-versions --application-name dlp-access-next \
+  --query 'ApplicationVersions[].SourceBundle.S3Bucket' --output text | tr '\t' '\n' | sort -u
+```
+
+Delete it. Its application versions go with it; their source bundles stay in S3 (step 5):
+
+```bash
+aws elasticbeanstalk delete-application --application-name dlp-access-next
+```
+
+### 5. The old source bundles
+
+The old workflow uploaded `app-<commit>.zip` bundles under `dlp-access-next/` in the bucket named by the `EB_S3_BUCKET` GitHub secret, the one noted in step 4.
+
+Find them:
+
+```bash
+aws s3 ls s3://<EB_S3_BUCKET>/dlp-access-next/
+```
+
+Confirm: the application is gone (step 4), so no version refers to them, and the prefix holds only `app-*.zip` files.
+
+Delete them:
+
+```bash
+aws s3 rm s3://<EB_S3_BUCKET>/dlp-access-next/ --recursive
+```
+
+If the bucket is Beanstalk's own (`elasticbeanstalk-us-east-1-<account>`), leave the bucket: current frontends store their bundles there too.
+
+### 6. The `dlp-access-next/dev` ECR repository
+
+Find it and its images:
+
+```bash
+aws ecr describe-repositories --repository-names dlp-access-next/dev
+aws ecr list-images --repository-name dlp-access-next/dev --query 'length(imageIds)'
+```
+
+Confirm: no environment runs one of its images. Every current frontend runs from `dlpnext`, and the `pr-*` environments are gone (step 2). To check the running frontends:
+
+```bash
+aws elasticbeanstalk describe-environments --no-include-deleted --query 'Environments[].[ApplicationName,EnvironmentName]' --output text
+```
+
+Only `dlpnext` environments should be listed. Don't confuse it with `dlpnext`, the repository every current frontend uses.
+
+Delete it with its images:
+
+```bash
+aws ecr delete-repository --repository-name dlp-access-next/dev --force
+```
+
+### 7. The `ci/dlp-access-next/deploy-app-secrets` secret
+
+Its job passed to `dlpnext/app-settings` (ticket 02).
+
+Find it, with when it was last read:
+
+```bash
+aws secretsmanager describe-secret --secret-id ci/dlp-access-next/deploy-app-secrets \
+  --query '[Name,LastAccessedDate]'
+```
+
+Confirm: nothing in the repository names it (`git grep deploy-app-secrets origin/main` finds nothing after the merge), and `LastAccessedDate` is no later than the merge. If it's later, something else still reads it: find that before deleting.
+
+Delete it. It can be restored for 30 days:
+
+```bash
+aws secretsmanager delete-secret --secret-id ci/dlp-access-next/deploy-app-secrets --recovery-window-in-days 30
+```
+
+### 8. The old workflows' GitHub secrets
+
+The old workflows also read `AWS_ACCOUNT_ID`, `EB_S3_BUCKET`, `ROUTE53_HOSTED_ZONE_ID` and `ROUTE53_HOSTED_ZONE_NAME`. The current ones read only `AWS_ROLE_ARN`.
+
+Find them:
+
+```bash
+gh secret list
+```
+
+Confirm: no workflow on any active branch reads them:
+
+```bash
+git fetch origin
+for ref in $(git for-each-ref --format='%(refname)' refs/remotes/origin); do
+  git grep -l -E 'secrets\.(AWS_ACCOUNT_ID|EB_S3_BUCKET|ROUTE53_HOSTED_ZONE_ID|ROUTE53_HOSTED_ZONE_NAME)' "$ref" -- .github
+done
+```
+
+Delete each secret no branch reads:
+
+```bash
+gh secret delete EB_S3_BUCKET
+```
