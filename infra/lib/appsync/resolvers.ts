@@ -214,10 +214,11 @@ export function openSearchQueryCode(opts: {
   if (args.nextToken) {
     body.search_after = JSON.parse(args.nextToken);
   }
+  // AppSync's OpenSearch request takes URL parameters as params.queryString.
   return {
     operation: 'GET',
     path: ${JSON.stringify(`/${index}/_search`)},
-    params: { query: { ignore_unavailable: 'true' }, body: body },
+    params: { queryString: { ignore_unavailable: 'true' }, body: body },
   };
 }
 

@@ -1,4 +1,4 @@
-import { optionsFromContext, planApp } from "../lib/app";
+import { optionsFromContext, planApp, planShared } from "../lib/app";
 import {
   contextFromArgs,
   deployArgs,
@@ -171,6 +171,27 @@ describe("describePlan", () => {
     expect(text).toMatch(
       /Identity provider\s+VT-SSO-OIDC \(must already be on the user pool/,
     );
+  });
+});
+
+describe("describePlan for the shared stack", () => {
+  test("lists the account, region, stack and repository, and no backend options", () => {
+    const text = describePlan(planShared({ shared: true, awsAccountId }));
+    expect(text).toMatch(/Account\s+123456789012/);
+    expect(text).toMatch(/Region\s+us-east-1/);
+    expect(text).toMatch(
+      /Repository\s+dlpnext \(every frontend's images; kept if the stack is deleted\)$/m,
+    );
+    expect(text).toMatch(/Stacks\s+DlpAccessNext-Shared$/m);
+    expect(text).not.toMatch(
+      /Environment|User pool|Production|Data on destroy/,
+    );
+  });
+
+  test("has no production warning", () => {
+    expect(
+      productionWarning(planShared({ shared: true, awsAccountId })),
+    ).toBeUndefined();
   });
 });
 

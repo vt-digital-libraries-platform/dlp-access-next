@@ -4,33 +4,49 @@
  */
 
 /**
- * The Node platform branch the app runs on, matching the hand-made
- * `appsync-stack` environment. Only the branch is pinned: a frontend is
- * created on the branch's newest platform version, since Beanstalk drops old
- * versions from the ones it creates environments on, and managed updates
- * keep it current from then on. Bump it to move to a new Node.js or OS.
+ * The platform branch the app's container image runs on. Only the branch is
+ * pinned: a frontend is created on the branch's newest platform version,
+ * since Beanstalk drops old versions from the ones it creates environments
+ * on, and managed updates keep it current from then on. Bump it to move to
+ * a new OS.
  */
 export const PLATFORM_BRANCH = {
   os: "64bit Amazon Linux 2023",
-  runtime: "Node.js 24",
+  runtime: "Docker",
 };
 
 /**
+ * The platform version of a solution stack on the platform branch, e.g.
+ * [4, 7, 0] for `64bit Amazon Linux 2023 v4.7.0 running Docker`, or
+ * undefined for a stack on another branch.
+ */
+function platformBranchVersion(stack: string): number[] | undefined {
+  const prefix = `${PLATFORM_BRANCH.os} v`;
+  const suffix = ` running ${PLATFORM_BRANCH.runtime}`;
+  if (!stack.startsWith(prefix) || !stack.endsWith(suffix)) {
+    return undefined;
+  }
+  const version = stack.slice(prefix.length, -suffix.length).split(".");
+  return version.every((part) => /^\d+$/.test(part))
+    ? version.map(Number)
+    : undefined;
+}
+
+/** Whether a solution stack, e.g. an environment's, is on the platform branch. */
+export function onPlatformBranch(stack: string): boolean {
+  return platformBranchVersion(stack) !== undefined;
+}
+
+/**
  * The newest of the platform branch's solution stacks, e.g.
- * `64bit Amazon Linux 2023 v6.12.3 running Node.js 24`, from the names
+ * `64bit Amazon Linux 2023 v4.7.0 running Docker`, from the names
  * `list-available-solution-stacks` returns.
  */
 export function latestSolutionStack(stacks: readonly string[]): string {
-  const prefix = `${PLATFORM_BRANCH.os} v`;
-  const suffix = ` running ${PLATFORM_BRANCH.runtime}`;
-  const versions = stacks
-    .filter((stack) => stack.startsWith(prefix) && stack.endsWith(suffix))
-    .map((stack) => ({
-      stack,
-      version: stack.slice(prefix.length, -suffix.length).split("."),
-    }))
-    .filter(({ version }) => version.every((part) => /^\d+$/.test(part)))
-    .map(({ stack, version }) => ({ stack, version: version.map(Number) }));
+  const versions = stacks.flatMap((stack) => {
+    const version = platformBranchVersion(stack);
+    return version ? [{ stack, version }] : [];
+  });
   if (versions.length === 0) {
     throw new Error(
       `Beanstalk has no solution stack for ${PLATFORM_BRANCH.runtime} on ${PLATFORM_BRANCH.os}: ` +
@@ -142,10 +158,33 @@ export function checkCertificateArn(
  */
 export const FRONTEND_SECRET_PREFIX = "dlpnext/";
 
+/**
+ * The account's JSON secret of the app's settings for the APIs outside the
+ * backend (rights statements, feedback), made by hand outside CDK. Every
+ * frontend gets each of `APP_SETTINGS_KEYS` from it as an environment variable
+ * of the same name. It is under `FRONTEND_SECRET_PREFIX`, so the backend's
+ * instance role can read it. The data pages read the backend's own API
+ * (`APPSYNC_API_URL`), not this secret.
+ */
+export const APP_SETTINGS_SECRET = `${FRONTEND_SECRET_PREFIX}app-settings`;
+
+/** The keys `APP_SETTINGS_SECRET` must hold, each an environment variable the app reads. */
+export const APP_SETTINGS_KEYS = [
+  "RIGHTS_APPSYNC_GRAPHQL_ENDPOINT",
+  "RIGHTS_APPSYNC_API_KEY",
+  "FEEDBACK_API_ENDPOINT",
+] as const;
+
 /** The Secrets Manager secret holding the branch's Cognito client secret. */
 export function frontendSecretName(slug: string): string {
   return `${FRONTEND_SECRET_PREFIX}${slug}/cognito-client-secret`;
 }
+
+/**
+ * The site a frontend serves when `--rep-type` is left out: the app's own
+ * default when `REP_TYPE` is unset (src/app/_utils/fetchUtils/repType.ts).
+ */
+export const DEFAULT_REP_TYPE = "federated";
 
 /**
  * The region the shared Beanstalk application, and so every frontend, lives
@@ -155,6 +194,30 @@ export const FRONTEND_REGION = "us-east-1";
 
 /** The Beanstalk application every frontend's environment lives in, one per account. */
 export const FRONTEND_APPLICATION = "dlpnext";
+
+/**
+ * The ECR repository holding every frontend's images, one per account, named
+ * after the Beanstalk application. The shared stack owns it.
+ */
+export const FRONTEND_REPOSITORY = FRONTEND_APPLICATION;
+
+/**
+ * The platform frontend images are built for: the `t3` instances' CPU
+ * architecture, whatever the deploying machine's is.
+ */
+export const IMAGE_PLATFORM = "linux/amd64";
+
+/** The port the app's container listens on (PORT in the Dockerfile). */
+export const CONTAINER_PORT = 3000;
+
+/**
+ * Application versions the Beanstalk application keeps before the oldest are
+ * deleted. The repository keeps as many tagged images, the newest by push.
+ * Beanstalk never deletes a version an environment is running, but ECR may
+ * expire its image once 200 newer ones are pushed, so a frontend left on an
+ * old version for that long needs a redeploy before it can replace instances.
+ */
+export const MAX_APPLICATION_VERSIONS = 200;
 
 /** The default certificate's ARN in the deploying account and region. */
 export function defaultCertificateArn(

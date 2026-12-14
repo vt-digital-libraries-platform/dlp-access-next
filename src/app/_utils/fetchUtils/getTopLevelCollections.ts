@@ -19,7 +19,6 @@ const FULLTEXT_COLLECTIONS = /* GraphQL */ `
         creator
         start_date
         end_date
-        updatedAt
       }
       total
       nextToken
@@ -37,7 +36,6 @@ export type CollectionSummary = {
   creator: string[] | null;
   start_date: string | null;
   end_date: string | null;
-  updatedAt: string;
 };
 
 export type SortOption = { field: string; direction: "asc" | "desc" };

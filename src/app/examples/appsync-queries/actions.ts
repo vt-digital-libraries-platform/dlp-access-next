@@ -1,6 +1,6 @@
 "use server";
 
-import { graphqlRequest } from "@/lib/appsync";
+import { graphqlRequest } from "@/app/_utils/fetchUtils/graphqlRequest";
 import { getSession, isAdmin, type Session } from "@/lib/auth";
 import {
   SEARCH_ARCHIVE_FIELDS,

@@ -21,7 +21,7 @@ Each **backend environment** has its own Data, API, and Auth stacks. Backend "ti
 
 A **frontend** is one git branch of the app, served at `https://<branch slug>.dlp-access-dev.dlp.cloud.lib.vt.edu`. It is not a CDK stack: `npm run frontend:deploy` creates it, and it consists of:
 
-- an Elastic Beanstalk environment `dlpnext-<branch slug>` (Node.js, one instance behind an HTTPS load balancer) in the account's shared `dlpnext` application, tagged with its branch and backend environment
+- an Elastic Beanstalk environment `dlpnext-<branch slug>` (the commit's container image on the Docker platform, one instance behind an HTTPS load balancer) in the account's shared `dlpnext` application, tagged with its branch and backend environment
 - a Cognito app client `dlpnext-<branch slug>` on the backend environment's user pool, with its secret in Secrets Manager at `dlpnext/<branch slug>/cognito-client-secret`
 - a CNAME for its domain in the `dlp.cloud.lib.vt.edu` hosted zone
 
@@ -46,9 +46,30 @@ Locally, put Cognito config in `.env.local` (git-ignored)
 | `COGNITO_IDENTITY_PROVIDER` | The identity provider on the user pool to sign in through, such as `VT-SSO-OIDC`; sign-in goes straight to it. Without it, managed login shows whatever the app client allows. |
 | `APP_BASE_URL`              | Optional. The app's public origin, when it differs from the one the server sees (behind a proxy). Defaults to the request's origin.                                            |
 
+Data pages read the backend's AppSync API, the other APIs and the site's settings from these variables. They're read on the server when a request arrives, never built into the app, so one build serves any backend or site:
+
+| Variable                          | Value                                                                                                                                                                                                    |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APPSYNC_API_URL`                 | The backend's AppSync GraphQL URL (its Api stack's `GraphQLApiUrl`). Requests are SigV4-signed with the server's AWS credentials. Deployed frontends get it from `frontend:deploy --backend-env`.          |
+| `RIGHTS_APPSYNC_GRAPHQL_ENDPOINT` | The rights-statements AppSync API's GraphQL URL.                                                                                                                                                         |
+| `RIGHTS_APPSYNC_API_KEY`          | Its API key.                                                                                                                                                                                             |
+| `FEEDBACK_API_ENDPOINT`           | The feedback API's base URL; the feedback form posts to `<url>/submit`.                                                                                                                                  |
+| `REP_TYPE`                        | Optional. The site to serve, such as `iawa`. Defaults to `federated`. Deployed frontends get it from `frontend:deploy --rep-type`.                                                                        |
+
+`npm run dev:aws` starts `next dev` against a backend: `npm run dev:aws` reads `dev`, `npm run dev:aws -- f-<slug>` another. It sets `APPSYNC_API_URL` from the backend's SSM parameter `/dlp-access-next/<env>/graphql-api-url`, and the other keys from the account's `dlpnext/app-settings` secret (a JSON object with those keys, made by hand outside CDK, like the user pool). It needs the AWS CLI, logged in to the account; requests to the backend are signed with your own credentials, so they need `appsync:GraphQL` on its API. Deployed frontends get the same keys from that secret as Beanstalk environment secrets; see [App settings secret](docs/deployment.md#app-settings-secret-once-per-account) for creating it and refreshing a frontend after a value changes.
+
 A frontend's app client already allows `http://localhost:3000`, and `npm run frontend:status` (in `infra/`) prints its issuer, client ID and where its secret is. Any other app client needs `<origin>/authorize` as an allowed callback URL, `<origin>/` as an allowed sign-out URL, and the `openid` and `email` scopes. Cognito only accepts `http` callback URLs for `localhost`.
 
-Other checks: `npm run build`, `npm run lint`, `npx tsc --noEmit`.
+Other checks: `npm test`, `npm run build`, `npm run lint`, `npm run typecheck`.
+
+### In a container
+
+```bash
+docker build -t dlp-access-next .
+docker run -p 3000:3000 --env-file .env.local dlp-access-next
+```
+
+The image runs as the non-root `node` user and listens on `0.0.0.0:3000`. `GET /api/health` returns 200 without calling AppSync, for the load balancer's health check. `--env-file` supplies every setting at runtime, Cognito and data alike; `.env*` files are kept out of the build, and nothing is baked into the image.
 
 ## Deploying
 
@@ -61,6 +82,9 @@ npm install
 # returns AWS account id of the account logged into
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 
+# Once per account: the shared stack, holding the frontends' dlpnext image repository
+npm run deploy -- -c shared=true -c aws-account-id=$ACCOUNT
+
 # Deploy a backend environment (dev): Data, Api and Auth stacks, using an existing Cognito user pool and its federated identity provider
 npm run deploy -- -c backend-env=dev -c aws-account-id=$ACCOUNT -c user-pool-id=<user pool ID> -c identity-provider=VT-SSO-OIDC
 
@@ -70,7 +94,7 @@ npm run deploy -- -c backend-env=production -c aws-account-id=<production accoun
 # Deploy the current branch's frontend, attached to a backend that is already deployed (dev). Creates it the first time, then pushes HEAD
 npm run frontend:deploy -- --backend-env dev
 
-# Show where a frontend is and how it signs in
+# Show where a frontend is, what it runs (image, commit, platform, site) and how it signs in
 npm run frontend:status
 ```
 
@@ -85,6 +109,7 @@ With the `production` backend, both print a red warning banner first, which also
 - `-c production=true` switches to production sizing: three OpenSearch nodes across three AZs instead of one. It defaults to false and is separate from the environment name, so pass it for the real `production` deploy.
 - Environment names are lowercase and at most 20 characters.
 - The old frontend options (`frontend-branch`, `backend`, `certificate`) are rejected: frontends deploy with `npm run frontend:deploy`.
+- `-c shared=true` deploys the account's shared stack, `DlpAccessNext-Shared`, instead of a backend. It takes only `-c aws-account-id` and refuses the backend options. See [Shared stack (once per account)](docs/deployment.md#shared-stack-once-per-account).
 
 ### Frontend options (`npm run frontend:deploy`)
 

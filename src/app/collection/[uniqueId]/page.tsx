@@ -23,7 +23,7 @@ export default async function CollectionPage({ params }: Props) {
 
   const { collection, topLevel } = details;
   const { items, total } = await getCollectionItems(collection.id);
-  const map = await getCollectionMap(collection, topLevel);
+  const map = await getCollectionMap(topLevel);
 
   return (
     <>

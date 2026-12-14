@@ -1,5 +1,10 @@
-import { awsJson, CommandRunner } from "../command-runner";
-import { HOSTED_ZONE, latestSolutionStack } from "../config/web";
+import { awsJson, CommandError, CommandRunner } from "../command-runner";
+import {
+  APP_SETTINGS_KEYS,
+  APP_SETTINGS_SECRET,
+  HOSTED_ZONE,
+  latestSolutionStack,
+} from "../config/web";
 import { FrontendPlan } from "./frontend";
 
 /** The value of an SSM parameter, e.g. one the backend publishes. */
@@ -89,4 +94,69 @@ export function findSecret(
     return "absent";
   }
   return secret.DeletedDate === undefined ? "live" : "deleting";
+}
+
+/**
+ * The ARN of the account's app-settings secret, once it is checked to be a
+ * JSON object with every one of `APP_SETTINGS_KEYS`. Its values are read only
+ * to check the keys, and never shown, even in an error.
+ */
+export function findAppSettings(run: CommandRunner): string {
+  const create =
+    `Create it by hand in this account as a JSON object with the keys ${APP_SETTINGS_KEYS.join(", ")} ` +
+    `(see "App settings secret" in docs/deployment.md), then deploy again.`;
+  let secret: { ARN: string; SecretString?: string };
+  try {
+    secret = awsJson(run, [
+      "secretsmanager",
+      "get-secret-value",
+      "--secret-id",
+      APP_SETTINGS_SECRET,
+    ]);
+  } catch (error) {
+    if (
+      error instanceof CommandError &&
+      error.message.includes("ResourceNotFoundException")
+    ) {
+      throw new Error(
+        `The app-settings secret ${APP_SETTINGS_SECRET} doesn't exist. ${create}`,
+      );
+    }
+    throw error;
+  }
+  let settings: unknown;
+  try {
+    settings = JSON.parse(secret.SecretString ?? "");
+  } catch {
+    // JSON.parse's message can quote the value.
+    settings = undefined;
+  }
+  if (
+    typeof settings !== "object" ||
+    settings === null ||
+    Array.isArray(settings)
+  ) {
+    throw new Error(
+      `The app-settings secret ${APP_SETTINGS_SECRET} isn't a JSON object. ${create}`,
+    );
+  }
+  const missing = APP_SETTINGS_KEYS.filter((key) => !(key in settings));
+  if (missing.length > 0) {
+    throw new Error(
+      `The app-settings secret ${APP_SETTINGS_SECRET} has no ${missing.join(", ")} key${missing.length > 1 ? "s" : ""}. ` +
+        `Add ${missing.length > 1 ? "them" : "it"} to the secret, then deploy again.`,
+    );
+  }
+  // Beanstalk would pass an empty string, or the JSON of anything else.
+  const values = settings as Record<string, unknown>;
+  const blank = APP_SETTINGS_KEYS.filter(
+    (key) => typeof values[key] !== "string" || values[key] === "",
+  );
+  if (blank.length > 0) {
+    throw new Error(
+      `The app-settings secret ${APP_SETTINGS_SECRET} has an empty or non-string value for ${blank.join(", ")}. ` +
+        `Set ${blank.length > 1 ? "each" : "it"} to the setting's text, then deploy again.`,
+    );
+  }
+  return secret.ARN;
 }

@@ -1,4 +1,4 @@
-import { planApp } from "../lib/app";
+import { DeployPlan, planApp, planShared } from "../lib/app";
 import { CommandError } from "../lib/command-runner";
 import {
   checkDeploy,
@@ -84,8 +84,10 @@ const deployedBackend = {
   "opensearch describe-domain dlpnext-dev": domain("t3.small.search", 1),
 };
 
+const shared = planShared({ shared: true, awsAccountId });
+
 const check = (
-  plan: typeof backend,
+  plan: DeployPlan,
   resources: Record<string, unknown>,
   caller?: string,
 ) => checkDeploy(plan, lookupDeployedState(plan, fakeAws(resources, caller)));
@@ -207,5 +209,58 @@ describe("checkDeploy", () => {
     expect(warnings).toEqual([
       "Couldn't check stack DlpAccessNext-dev-Api: AccessDenied: not authorized",
     ]);
+  });
+});
+
+describe("checkDeploy for the shared stack", () => {
+  test("a new shared stack is created, and only it is looked up", () => {
+    const runner = fakeAws({});
+    expect(checkDeploy(shared, lookupDeployedState(shared, runner))).toEqual({
+      stacks: ["DlpAccessNext-Shared: create"],
+      warnings: [],
+    });
+    expect(
+      runner.commands.map(({ args }) => args.slice(0, 2).join(" ")),
+    ).toEqual(["sts get-caller-identity", "cloudformation describe-stacks"]);
+  });
+
+  test("a deployed shared stack is updated, ignoring the backend's resources", () => {
+    expect(
+      check(shared, {
+        ...deployedBackend,
+        "cloudformation describe-stacks DlpAccessNext-Shared":
+          stack("CREATE_COMPLETE"),
+      }),
+    ).toEqual({
+      stacks: ["DlpAccessNext-Shared: update (now CREATE_COMPLETE)"],
+      warnings: [],
+    });
+  });
+
+  test("warns about a shared stack with an operation in progress", () => {
+    const { stacks, warnings } = check(shared, {
+      "cloudformation describe-stacks DlpAccessNext-Shared": stack(
+        "UPDATE_ROLLBACK_IN_PROGRESS",
+      ),
+    });
+    expect(stacks).toEqual([
+      "DlpAccessNext-Shared: busy (now UPDATE_ROLLBACK_IN_PROGRESS)",
+    ]);
+    expect(warnings).toEqual([
+      expect.stringMatching(
+        /DlpAccessNext-Shared is UPDATE_ROLLBACK_IN_PROGRESS/,
+      ),
+    ]);
+  });
+
+  test("stops at credentials for another account", () => {
+    expect(check(shared, {}, "210987654321")).toEqual({
+      stacks: [],
+      warnings: [
+        expect.stringMatching(
+          /credentials are for account 210987654321, not 123456789012/,
+        ),
+      ],
+    });
   });
 });

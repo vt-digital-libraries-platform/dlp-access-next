@@ -1,0 +1,15 @@
+.git
+.github
+.env*
+node_modules
+.next
+infra
+docs
+scripts
+.ebextensions
+.platform
+.elasticbeanstalk
+Dockerfile
+.dockerignore
+*.tsbuildinfo
+.DS_Store

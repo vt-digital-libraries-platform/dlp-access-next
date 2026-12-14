@@ -7,6 +7,7 @@ import {
   buildApp,
   optionsFromContext,
   planApp,
+  planDeploy,
 } from "../lib/app";
 import {
   buildSearchMappings,
@@ -155,7 +156,7 @@ describe("frontend options", () => {
     });
     for (const stack of [data, api, auth]) {
       const types = Object.values(
-        Template.fromStack(stack).toJSON().Resources,
+        Template.fromStack(stack!).toJSON().Resources,
       ).map((resource) => (resource as { Type: string }).Type);
       expect(
         types.filter(
@@ -871,4 +872,125 @@ describe("Auth stack", () => {
       buildApp(new App(), { backendEnv: "dev", awsAccountId }),
     ).toThrow(/pass -c user-pool-id=<user pool ID>/);
   });
+});
+
+describe("shared stack", () => {
+  const sharedApp = () => {
+    const app = new App();
+    const { shared } = buildApp(app, { shared: true, awsAccountId });
+    return { app, template: Template.fromStack(shared!) };
+  };
+
+  test("-c shared=true makes an app of only DlpAccessNext-Shared, in us-east-1", () => {
+    const app = new App();
+    const { shared, data, api, auth } = buildApp(app, {
+      shared: true,
+      awsAccountId,
+    });
+    expect(stackNames(app)).toEqual(["DlpAccessNext-Shared"]);
+    expect(shared!.account).toBe(awsAccountId);
+    expect(shared!.region).toBe("us-east-1");
+    expect([data, api, auth]).toEqual([undefined, undefined, undefined]);
+  });
+
+  test("reads -c shared=true from context", () => {
+    const context: Record<string, unknown> = {
+      shared: "true",
+      "aws-account-id": awsAccountId,
+    };
+    const app = new App();
+    buildApp(
+      app,
+      optionsFromContext((key) => context[key]),
+    );
+    expect(stackNames(app)).toEqual(["DlpAccessNext-Shared"]);
+  });
+
+  test("without -c shared, the app holds only the backend stacks", () => {
+    const app = new App();
+    const { shared } = buildApp(app, {
+      backendEnv: "dev",
+      awsAccountId,
+      userPoolId,
+    });
+    expect(shared).toBeUndefined();
+    expect(stackNames(app).sort()).toEqual([
+      "DlpAccessNext-dev-Api",
+      "DlpAccessNext-dev-Auth",
+      "DlpAccessNext-dev-Data",
+    ]);
+  });
+
+  test("the dlpnext repository has immutable tags, scans on push and is retained", () => {
+    const { template } = sharedApp();
+    template.resourceCountIs("AWS::ECR::Repository", 1);
+    const [repository] = Object.values(
+      template.findResources("AWS::ECR::Repository"),
+    );
+    expect(repository.DeletionPolicy).toBe("Retain");
+    expect(repository.UpdateReplacePolicy).toBe("Retain");
+    expect(repository.Properties).toMatchObject({
+      RepositoryName: "dlpnext",
+      ImageTagMutability: "IMMUTABLE",
+      ImageScanningConfiguration: { ScanOnPush: true },
+    });
+  });
+
+  test("untagged images expire after a day; the newest 200 tagged are kept", () => {
+    const { template } = sharedApp();
+    const [repository] = Object.values(
+      template.findResources("AWS::ECR::Repository"),
+    );
+    const policy = JSON.parse(
+      repository.Properties.LifecyclePolicy.LifecyclePolicyText,
+    );
+    expect(
+      policy.rules.map((rule: { selection: unknown; action: unknown }) => ({
+        selection: rule.selection,
+        action: rule.action,
+      })),
+    ).toEqual([
+      {
+        selection: {
+          tagStatus: "untagged",
+          countType: "sinceImagePushed",
+          countNumber: 1,
+          countUnit: "days",
+        },
+        action: { type: "expire" },
+      },
+      {
+        selection: {
+          tagStatus: "tagged",
+          tagPatternList: ["*"],
+          countType: "imageCountMoreThan",
+          countNumber: 200,
+        },
+        action: { type: "expire" },
+      },
+    ]);
+  });
+
+  test("needs only the account", () => {
+    expect(() => buildApp(new App(), { shared: true })).toThrow(
+      /pass -c aws-account-id/,
+    );
+    expect(() =>
+      buildApp(new App(), { shared: true, awsAccountId: "12345" }),
+    ).toThrow(/Invalid aws-account-id "12345"/);
+  });
+
+  test.each([
+    ["backendEnv", "backend-env", "dev"],
+    ["userPoolId", "user-pool-id", userPoolId],
+    ["identityProvider", "identity-provider", "VT-SSO-OIDC"],
+    ["production", "production", true],
+  ] as const)(
+    "rejects %s with -c shared=true: it deploys only the shared stack",
+    (field, option, value) => {
+      expect(() =>
+        planDeploy({ shared: true, awsAccountId, [field]: value }),
+      ).toThrow(new RegExp(`-c ${option} .*-c shared=true`));
+    },
+  );
 });

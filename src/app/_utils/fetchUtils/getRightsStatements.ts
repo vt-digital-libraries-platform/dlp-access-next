@@ -34,12 +34,17 @@ type RightsStatementPage = {
 /**
  * Fetches every row of the RightsStatement lookup table, cached for a day.
  *
- * Until dlp-access-next is connected to the CDK backend, the table is read from the API in
- * RIGHTS_APPSYNC_GRAPHQL_ENDPOINT / RIGHTS_APPSYNC_API_KEY; without them, the usual API is used.
+ * The backend has no RightsStatement table, so it's read from its own API, at
+ * RIGHTS_APPSYNC_GRAPHQL_ENDPOINT with RIGHTS_APPSYNC_API_KEY.
  *
- * @returns All rights statements, or an empty list if they can't be fetched
+ * @returns All rights statements, or an empty list if they can't be fetched or that API isn't set
  */
 export async function getRightsStatements(): Promise<RightsStatement[]> {
+  const endpoint = process.env.RIGHTS_APPSYNC_GRAPHQL_ENDPOINT;
+  if (!endpoint) {
+    console.error("Can't fetch rights statements: RIGHTS_APPSYNC_GRAPHQL_ENDPOINT isn't set");
+    return [];
+  }
   const statements: RightsStatement[] = [];
   let nextToken: string | null = null;
 
@@ -49,7 +54,7 @@ export async function getRightsStatements(): Promise<RightsStatement[]> {
         LIST_RIGHTS_STATEMENTS,
         { limit: 100, nextToken },
         {
-          endpoint: process.env.RIGHTS_APPSYNC_GRAPHQL_ENDPOINT,
+          endpoint,
           apiKey: process.env.RIGHTS_APPSYNC_API_KEY,
           revalidate: 60 * 60 * 24,
         }

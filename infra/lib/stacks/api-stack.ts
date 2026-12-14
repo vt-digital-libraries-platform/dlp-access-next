@@ -399,7 +399,8 @@ export class ApiStack extends Stack {
     api.grant(ebRole, appsync.IamResource.all(), "appsync:GraphQL");
 
     // Frontends keep their Cognito client secret at dlpnext/<slug>/…, created
-    // by the frontend tooling. Every frontend on this environment shares the
+    // by the frontend tooling, and read the account's app settings from
+    // dlpnext/app-settings. Every frontend on this environment shares the
     // instance role, so any of them may read any other's secret; accepted.
     ebRole.addToPolicy(
       new iam.PolicyStatement({

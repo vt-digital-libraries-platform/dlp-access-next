@@ -15,7 +15,6 @@ const SITE_BY_SITE_ID = /* GraphQL */ `
         contact
         homePage
         browseCollections
-        updatedAt
       }
     }
   }
@@ -32,12 +31,11 @@ export type Site = {
   contact: string[]; // list of JSON text
   homePage: string | null; // JSON text
   browseCollections: string | null; // JSON text
-  updatedAt: string;
 };
 
 /**
  * Fetches this deployment's site configuration, looked up by siteId like dlp-access does with
- * REACT_APP_REP_TYPE. Each deployment sets NEXT_PUBLIC_REP_TYPE (e.g. "IAWA"); defaults to "federated".
+ * REACT_APP_REP_TYPE. Each deployment sets REP_TYPE (e.g. "iawa"); defaults to "federated".
  *
  * @param siteId The site's siteId (case-insensitive)
  * @returns The site configuration, or null if it can't be loaded or doesn't exist

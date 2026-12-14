@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Prints how to reach a branch's frontend and what a local run needs to sign
-// in with its Cognito client (never the client secret's value):
+// Prints how to reach a branch's frontend, what it runs (image and commit,
+// platform, REP_TYPE), and what a local run needs to sign in with its Cognito
+// client (never the client secret's value):
 //   npm run frontend:status -- [--branch <name>] [--profile <profile>]
 // --branch defaults to the current git branch.
 import { spawnRunner } from "../lib/command-runner";

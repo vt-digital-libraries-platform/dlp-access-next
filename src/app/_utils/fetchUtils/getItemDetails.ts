@@ -9,7 +9,7 @@ import {
 
 const ITEM_BY_CUSTOM_KEY = /* GraphQL */ `
   query ItemByCustomKey($filter: SearchableArchiveFilterInput, $limit: Int) {
-    searchArchives(filter: $filter, limit: $limit) {
+    fulltextArchives(filter: $filter, limit: $limit) {
       items {
         id
         identifier
@@ -39,7 +39,6 @@ const ITEM_BY_CUSTOM_KEY = /* GraphQL */ `
         archiveOptions
         heirarchy_path
         parent_collection
-        updatedAt
       }
     }
   }
@@ -74,7 +73,6 @@ export type ItemDetails = {
   archiveOptions: string | null; // JSON text
   heirarchy_path: string[] | null;
   parent_collection: string[] | null;
-  updatedAt: string;
 };
 
 export type ItemWithCollections = {
@@ -91,12 +89,13 @@ export type ItemWithCollections = {
  * @param customKey The item's custom key: a slug ("2z11cq41") or full ARK
  * @returns The item with its collection and top-level parent (null if hidden or from another
  * site), or null if the item isn't found
+ * @throws If a request fails, so the page shows the error page rather than a 404
  */
 export async function getItemDetails(customKey: string): Promise<ItemWithCollections | null> {
   if (!customKey?.trim()) return null;
 
   try {
-    const data = await graphqlRequest<{ searchArchives: { items: ItemDetails[] } }>(ITEM_BY_CUSTOM_KEY, {
+    const data = await graphqlRequest<{ fulltextArchives: { items: ItemDetails[] } }>(ITEM_BY_CUSTOM_KEY, {
       filter: {
         item_category: { eq: getRepType() },
         visibility: { eq: true },
@@ -104,7 +103,7 @@ export async function getItemDetails(customKey: string): Promise<ItemWithCollect
       },
       limit: 1,
     });
-    const item = data.searchArchives.items[0];
+    const item = data.fulltextArchives.items[0];
     if (!item) return null;
 
     const parentId = item.parent_collection?.[0];
@@ -112,7 +111,6 @@ export async function getItemDetails(customKey: string): Promise<ItemWithCollect
 
     return { item, collection, topLevel: collection ? await getTopLevelParent(collection) : null };
   } catch (error) {
-    console.error(`Error fetching item: ${customKey}`, error);
-    return null;
+    throw new Error(`Couldn't fetch item ${customKey}`, { cause: error });
   }
 }

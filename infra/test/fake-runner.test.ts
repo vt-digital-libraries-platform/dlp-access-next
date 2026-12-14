@@ -4,20 +4,25 @@ import { fakeRunner } from "./fake-runner";
 describe("fakeRunner", () => {
   test("records every command it is given, in order, including ones that fail", () => {
     const run = fakeRunner(({ executable, args }) => {
-      if (executable === "eb") {
-        throw new CommandError("eb", 4, "ERROR: NotFoundError");
+      if (executable === "aws") {
+        throw new CommandError("aws", 254, "ResourceNotFoundException");
       }
       return `${executable} ${args.join(" ")}`;
     });
 
     expect(run("git", ["rev-parse", "HEAD"])).toBe("git rev-parse HEAD");
-    expect(() => run("eb", ["status", "dlpnext-x"])).toThrow(CommandError);
-    run("aws", ["sts", "get-caller-identity"]);
+    expect(() =>
+      run("aws", ["elasticbeanstalk", "describe-environments"]),
+    ).toThrow(CommandError);
+    run("git", ["status", "--porcelain"]);
 
     expect(run.commands).toEqual([
       { executable: "git", args: ["rev-parse", "HEAD"] },
-      { executable: "eb", args: ["status", "dlpnext-x"] },
-      { executable: "aws", args: ["sts", "get-caller-identity"] },
+      {
+        executable: "aws",
+        args: ["elasticbeanstalk", "describe-environments"],
+      },
+      { executable: "git", args: ["status", "--porcelain"] },
     ]);
   });
 });

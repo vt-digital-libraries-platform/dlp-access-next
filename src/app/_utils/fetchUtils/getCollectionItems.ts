@@ -5,10 +5,10 @@ const SEARCH_COLLECTION_ITEMS = /* GraphQL */ `
   query SearchCollectionItems(
     $parent_id: String!
     $limit: Int
-    $sort: [SearchableArchiveSortInput]
+    $sort: SearchableArchiveSortInput
     $nextToken: String
   ) {
-    searchArchives(
+    fulltextArchives(
       filter: { heirarchy_path: { eq: $parent_id }, visibility: { eq: true } }
       sort: $sort
       limit: $limit
@@ -56,7 +56,8 @@ export type ArchivePage = {
  *
  * @param collectionId The collection's ID (matched against each item's heirarchy_path)
  * @param options Page size, sort, and the token from the previous page (null for the first page)
- * @returns The page of items, or an empty page if it can't be loaded
+ * @returns The page of items
+ * @throws If the search fails, so the page shows the error page rather than an empty collection
  */
 export async function getCollectionItems(
   collectionId: string,
@@ -67,15 +68,14 @@ export async function getCollectionItems(
   }: { limit?: number; sort?: SortOption; nextToken?: string | null } = {}
 ): Promise<ArchivePage> {
   try {
-    const data = await graphqlRequest<{ searchArchives: ArchivePage }>(SEARCH_COLLECTION_ITEMS, {
+    const data = await graphqlRequest<{ fulltextArchives: ArchivePage }>(SEARCH_COLLECTION_ITEMS, {
       parent_id: collectionId,
       limit,
-      sort: [sort],
+      sort,
       nextToken,
     });
-    return data.searchArchives;
+    return data.fulltextArchives;
   } catch (error) {
-    console.error(`Error fetching collection items for: ${collectionId}`, error);
-    return { items: [], total: 0, nextToken: null };
+    throw new Error(`Couldn't fetch the items of collection ${collectionId}`, { cause: error });
   }
 }
