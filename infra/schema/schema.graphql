@@ -327,6 +327,8 @@ type Query {
     sort: SearchableObjectSortInput
     limit: Int
     nextToken: String
+    """Zero-based result offset. Supply 0 for the first page. Mutually exclusive with nextToken."""
+    offset: Int
   ): SearchableObjectConnection
   fulltextCollections(
     allFields: String

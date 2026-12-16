@@ -130,7 +130,7 @@ export function hasManyCode(opts: {
   );
 }
 
-/** OpenSearch's default max_result_window: the largest `size` a search accepts. */
+/** OpenSearch's default max_result_window: the maximum `from + size`. */
 export const MAX_SEARCH_LIMIT = 10000;
 
 /**
@@ -152,6 +152,9 @@ export const MAX_SEARCH_LIMIT = 10000;
  * field still have a unique position and none are skipped at a page
  * boundary. The page token is the last hit's sort values as a JSON array,
  * passed back as `search_after`.
+ *
+ * `searchObjects` also accepts a zero-based `offset` for direct page access.
+ * Offset requests track exact totals and must fit within the result window.
  *
  * `limit` defaults to 100 and is capped at OpenSearch's `max_result_window`
  * (10000). The search ignores an index that doesn't exist yet: indices are
@@ -210,8 +213,19 @@ export function openSearchQueryCode(opts: {
   const query = args.filter || args.allFields ? { bool: bool } : { match_all: {} };
 
   const limit = args.limit ?? 100;
-  const body = { size: Math.max(0, Math.min(limit, ${MAX_SEARCH_LIMIT})), sort: sort, query: query };
-  if (args.nextToken) {
+  const size = Math.max(0, Math.min(limit, ${MAX_SEARCH_LIMIT}));
+  const body = { size: size, sort: sort, query: query };
+  const offset = args.offset ?? null;
+  if (offset !== null) {
+    if ((args.nextToken ?? null) !== null) {
+      util.error('Specify either offset or nextToken.', 'BadRequest');
+    }
+    if (offset < 0 || offset + size > ${MAX_SEARCH_LIMIT}) {
+      util.error('offset must be non-negative and offset + size must be at most ${MAX_SEARCH_LIMIT}.', 'BadRequest');
+    }
+    body.from = offset;
+    body.track_total_hits = true;
+  } else if (args.nextToken) {
     body.search_after = JSON.parse(args.nextToken);
   }
   // AppSync's OpenSearch request takes URL parameters as params.queryString.
