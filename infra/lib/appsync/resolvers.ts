@@ -153,7 +153,7 @@ export const MAX_SEARCH_LIMIT = 10000;
  * boundary. The page token is the last hit's sort values as a JSON array,
  * passed back as `search_after`.
  *
- * `searchObjects` also accepts a zero-based `offset` for direct page access.
+ * Search queries also accept a zero-based `offset` for direct page access.
  * Offset requests track exact totals and must fit within the result window.
  *
  * `limit` defaults to 100 and is capped at OpenSearch's `max_result_window`
