@@ -18,8 +18,8 @@ function load(sortFields: string[]): Resolver {
     .replace(/^import .*$/m, "")
     .replace(/^export /gm, "");
   const util = {
-    error: (message: string) => {
-      throw new Error(message);
+    error: (message: string, type: string) => {
+      throw Object.assign(new Error(message), { type });
     },
   };
   return new Function("util", `${code}\nreturn { request, response };`)(util);
@@ -101,6 +101,26 @@ describe("openSearchQueryCode request", () => {
     const request = body({ limit: 30, offset, nextToken: null });
     expect(request).toMatchObject({ from: offset, size: 30, track_total_hits: true });
     expect(request).not.toHaveProperty("search_after");
+  });
+
+  test.each([undefined, 100])("accepts limit %p with offset pagination", (limit) => {
+    expect(body({ limit, offset: 0 })).toMatchObject({ from: 0, size: 100 });
+  });
+
+  test.each([0, 30])("rejects a page size over 100 at offset %i", (offset) => {
+    expect(() => body({ limit: 101, offset })).toThrow(
+      expect.objectContaining({
+        message: "limit must be at most 100 when using offset.",
+        type: "BadRequest",
+      }),
+    );
+  });
+
+  test("allows a page size over 100 with a cursor", () => {
+    expect(body({ limit: 101, nextToken: '["archive-1"]' })).toMatchObject({
+      size: 101,
+      search_after: ["archive-1"],
+    });
   });
 
   test("rejects offset zero combined with a cursor", () => {

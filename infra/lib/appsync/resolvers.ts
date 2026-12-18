@@ -132,6 +132,7 @@ export function hasManyCode(opts: {
 
 /** OpenSearch's default max_result_window: the maximum `from + size`. */
 export const MAX_SEARCH_LIMIT = 10000;
+const MAX_OFFSET_PAGE_SIZE = 100;
 
 /**
  * Query.fulltextX: OpenSearch _search against a single index, mirroring the
@@ -154,10 +155,11 @@ export const MAX_SEARCH_LIMIT = 10000;
  * passed back as `search_after`.
  *
  * Search queries also accept a zero-based `offset` for direct page access.
- * Offset requests track exact totals and must fit within the result window.
+ * Offset requests track exact totals, allow up to 100 results per page, and
+ * must fit within the result window.
  *
- * `limit` defaults to 100 and is capped at OpenSearch's `max_result_window`
- * (10000). The search ignores an index that doesn't exist yet: indices are
+ * `limit` defaults to 100. Without an offset, it is capped at OpenSearch's
+ * `max_result_window` (10000). The search ignores an index that doesn't exist yet: indices are
  * created by the first document streamed to them, so a new domain returns no
  * results rather than an error.
  */
@@ -219,6 +221,9 @@ export function openSearchQueryCode(opts: {
   if (offset !== null) {
     if ((args.nextToken ?? null) !== null) {
       util.error('Specify either offset or nextToken.', 'BadRequest');
+    }
+    if (limit > ${MAX_OFFSET_PAGE_SIZE}) {
+      util.error('limit must be at most ${MAX_OFFSET_PAGE_SIZE} when using offset.', 'BadRequest');
     }
     if (offset < 0 || offset + size > ${MAX_SEARCH_LIMIT}) {
       util.error('offset must be non-negative and offset + size must be at most ${MAX_SEARCH_LIMIT}.', 'BadRequest');

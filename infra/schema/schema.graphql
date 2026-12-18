@@ -327,7 +327,10 @@ type Query {
     sort: SearchableObjectSortInput
     limit: Int
     nextToken: String
-    """Zero-based result offset. Supply 0 for the first page. Mutually exclusive with nextToken."""
+    """
+    Zero-based result offset. Supply 0 for the first page. The page size is at
+    most 100 when using offset. Mutually exclusive with nextToken.
+    """
     offset: Int
   ): SearchableObjectConnection
 
@@ -337,7 +340,10 @@ type Query {
     sort: SearchableCollectionSortInput
     limit: Int
     nextToken: String
-    """Zero-based result offset. Supply 0 for the first page. Mutually exclusive with nextToken."""
+    """
+    Zero-based result offset. Supply 0 for the first page. The page size is at
+    most 100 when using offset. Mutually exclusive with nextToken.
+    """
     offset: Int
   ): SearchableCollectionConnection
 
@@ -347,7 +353,10 @@ type Query {
     sort: SearchableArchiveSortInput
     limit: Int
     nextToken: String
-    """Zero-based result offset. Supply 0 for the first page. Mutually exclusive with nextToken."""
+    """
+    Zero-based result offset. Supply 0 for the first page. The page size is at
+    most 100 when using offset. Mutually exclusive with nextToken.
+    """
     offset: Int
   ): SearchableArchiveConnection
 }
