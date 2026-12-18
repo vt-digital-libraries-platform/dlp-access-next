@@ -327,20 +327,37 @@ type Query {
     sort: SearchableObjectSortInput
     limit: Int
     nextToken: String
+    """
+    Zero-based result offset. Supply 0 for the first page. The page size is at
+    most 100 when using offset. Mutually exclusive with nextToken.
+    """
+    offset: Int
   ): SearchableObjectConnection
+
   fulltextCollections(
     allFields: String
     filter: SearchableCollectionFilterInput
     sort: SearchableCollectionSortInput
     limit: Int
     nextToken: String
+    """
+    Zero-based result offset. Supply 0 for the first page. The page size is at
+    most 100 when using offset. Mutually exclusive with nextToken.
+    """
+    offset: Int
   ): SearchableCollectionConnection
+
   fulltextArchives(
     allFields: String
     filter: SearchableArchiveFilterInput
     sort: SearchableArchiveSortInput
     limit: Int
     nextToken: String
+    """
+    Zero-based result offset. Supply 0 for the first page. The page size is at
+    most 100 when using offset. Mutually exclusive with nextToken.
+    """
+    offset: Int
   ): SearchableArchiveConnection
 }
 

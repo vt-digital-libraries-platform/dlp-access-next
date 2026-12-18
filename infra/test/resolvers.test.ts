@@ -18,8 +18,8 @@ function load(sortFields: string[]): Resolver {
     .replace(/^import .*$/m, "")
     .replace(/^export /gm, "");
   const util = {
-    error: (message: string) => {
-      throw new Error(message);
+    error: (message: string, type: string) => {
+      throw Object.assign(new Error(message), { type });
     },
   };
   return new Function("util", `${code}\nreturn { request, response };`)(util);
@@ -95,6 +95,44 @@ describe("openSearchQueryCode request", () => {
     [-5, 0],
   ])("limit %p gives size %p", (limit, size) => {
     expect(body({ limit }).size).toBe(size);
+  });
+
+  test.each([0, 30, 9970])("uses offset %i with an exact total", (offset) => {
+    const request = body({ limit: 30, offset, nextToken: null });
+    expect(request).toMatchObject({ from: offset, size: 30, track_total_hits: true });
+    expect(request).not.toHaveProperty("search_after");
+  });
+
+  test.each([undefined, 100])("accepts limit %p with offset pagination", (limit) => {
+    expect(body({ limit, offset: 0 })).toMatchObject({ from: 0, size: 100 });
+  });
+
+  test.each([0, 30])("rejects a page size over 100 at offset %i", (offset) => {
+    expect(() => body({ limit: 101, offset })).toThrow(
+      expect.objectContaining({
+        message: "limit must be at most 100 when using offset.",
+        type: "BadRequest",
+      }),
+    );
+  });
+
+  test("allows a page size over 100 with a cursor", () => {
+    expect(body({ limit: 101, nextToken: '["archive-1"]' })).toMatchObject({
+      size: 101,
+      search_after: ["archive-1"],
+    });
+  });
+
+  test("rejects offset zero combined with a cursor", () => {
+    expect(() => body({ offset: 0, nextToken: '["archive-1"]' })).toThrow(
+      "Specify either offset or nextToken.",
+    );
+  });
+
+  test.each([-1, 9971])("rejects offset %i outside the result window", (offset) => {
+    expect(() => body({ limit: 30, offset })).toThrow(
+      "offset must be non-negative and offset + size must be at most 10000.",
+    );
   });
 });
 
@@ -198,9 +236,10 @@ describe("openSearchQueryCode paging", () => {
     ["title", ["Maps", "a"]],
   ])("page tokens round-trip both sort values on %s", (field, sort) => {
     const { nextToken } = respond([{ _source: { id: "a" }, sort }]);
-    expect(
-      body({ sort: { field, direction: "asc" }, nextToken }).search_after,
-    ).toEqual(sort);
+    const request = body({ sort: { field, direction: "asc" }, nextToken });
+    expect(request.search_after).toEqual(sort);
+    expect(request).not.toHaveProperty("from");
+    expect(request).not.toHaveProperty("track_total_hits");
   });
 
   test("returns every document once when titles tie across a page boundary", () => {
